@@ -52,6 +52,7 @@ func main() {
 	var attendanceStore store.AttendanceStore
 	var invoiceStore store.InvoiceStore
 	var userStore store.UserStore
+	var enrollmentStore store.EnrollmentStore
 	if pool != nil {
 		// Auto-apply schema definitions if database is fresh or empty
 		schemaPaths := []string{
@@ -78,6 +79,7 @@ func main() {
 		attendanceStore = store.NewAttendanceStore(pool)
 		invoiceStore = store.NewInvoiceStore(pool)
 		userStore = store.NewUserStore(pool)
+		enrollmentStore = store.NewEnrollmentStore(pool)
 
 		// Seed initial admin credentials if not present
 		if err := userStore.SeedDefaultUsers(context.Background()); err != nil {
@@ -161,10 +163,18 @@ func main() {
 		}
 	})
 
+	var enrollmentHandler *handlers.EnrollmentHandler
+	if enrollmentStore != nil {
+		enrollmentHandler = handlers.NewEnrollmentHandler(enrollmentStore)
+	}
+
 	r.Route("/api/students", func(sub chi.Router) {
 		if studentStore != nil {
 			studentHandler := handlers.NewStudentHandler(studentStore)
 			studentHandler.RegisterRoutes(sub)
+			if enrollmentHandler != nil {
+				enrollmentHandler.RegisterStudentSubroutes(sub)
+			}
 		} else {
 			sub.HandleFunc("/*", func(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, `{"error":"database connection unavailable"}`, http.StatusServiceUnavailable)
@@ -176,6 +186,19 @@ func main() {
 		if classStore != nil {
 			classHandler := handlers.NewClassHandler(classStore)
 			classHandler.RegisterRoutes(sub)
+			if enrollmentHandler != nil {
+				enrollmentHandler.RegisterClassSubroutes(sub)
+			}
+		} else {
+			sub.HandleFunc("/*", func(w http.ResponseWriter, r *http.Request) {
+				http.Error(w, `{"error":"database connection unavailable"}`, http.StatusServiceUnavailable)
+			})
+		}
+	})
+
+	r.Route("/api/enrollments", func(sub chi.Router) {
+		if enrollmentHandler != nil {
+			enrollmentHandler.RegisterRoutes(sub)
 		} else {
 			sub.HandleFunc("/*", func(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, `{"error":"database connection unavailable"}`, http.StatusServiceUnavailable)

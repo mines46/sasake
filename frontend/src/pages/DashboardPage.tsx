@@ -294,7 +294,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         <div className="flex items-center gap-2.5">
           <Info className="w-4 h-4 text-indigo-600 shrink-0" />
           <span className="text-xs text-indigo-950">
-            <strong>Attendance Billing Rule:</strong> Invoices are calculated by cost per session $\times$ sessions attended. Unexcused absences count as attended and are billed.
+            <strong>Attendance Billing Rule:</strong> Invoices are calculated by cost per session × sessions attended. Unexcused absences count as attended and are billed.
           </span>
         </div>
         <button

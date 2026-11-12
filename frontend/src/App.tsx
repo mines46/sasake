@@ -21,11 +21,13 @@ import type {
   EnrichedInvoice, 
   Student, 
   ClassItem, 
-  User 
+  User,
+  Enrollment
 } from './types';
 import { studentApi } from './api/students';
 import { classApi } from './api/classes';
 import { invoiceApi } from './api/invoices';
+import { enrollmentApi } from './api/enrollments';
 
 const getInitialUser = (): User | null => {
   try {
@@ -49,6 +51,7 @@ function App() {
   const [invoices, setInvoices] = useState<EnrichedInvoice[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
   const [classes, setClasses] = useState<ClassItem[]>([]);
+  const [enrollments, setEnrollments] = useState<Enrollment[]>(mockEnrollments);
 
   // Fetch live academy data on login
   useEffect(() => {
@@ -59,10 +62,11 @@ function App() {
     let isMounted = true;
     const loadLiveData = async () => {
       try {
-        const [studentsRes, classesRes, invoicesRes] = await Promise.allSettled([
+        const [studentsRes, classesRes, invoicesRes, enrollmentsRes] = await Promise.allSettled([
           studentApi.getAll(),
           classApi.getAll(),
           invoiceApi.getAll(),
+          enrollmentApi.getAll(),
         ]);
 
         if (!isMounted) return;
@@ -75,6 +79,9 @@ function App() {
         }
         if (invoicesRes.status === 'fulfilled') {
           setInvoices(invoicesRes.value);
+        }
+        if (enrollmentsRes.status === 'fulfilled') {
+          setEnrollments(enrollmentsRes.value);
         }
       } catch (err) {
         console.error('Failed to load live data:', err);
@@ -147,7 +154,64 @@ function App() {
     );
   };
 
-  const handleAddStudent = async (newStudent: Student) => {
+  const handleEnrollStudent = async (studentId: string, classId: string) => {
+    try {
+      const enr = await enrollmentApi.enroll(studentId, classId);
+      setEnrollments((prev) => [
+        ...prev.filter((e) => !(e.student_id === studentId && e.class_id === classId)),
+        enr,
+      ]);
+    } catch (err) {
+      console.error('Failed to enroll student via API:', err);
+      const fallbackEnr: Enrollment = {
+        id: `enr-${Date.now()}`,
+        student_id: studentId,
+        class_id: classId,
+        enrolled_at: new Date().toISOString(),
+        status: 'active',
+      };
+      setEnrollments((prev) => [
+        ...prev.filter((e) => !(e.student_id === studentId && e.class_id === classId)),
+        fallbackEnr,
+      ]);
+    }
+  };
+
+  const handleUnenrollStudent = async (studentId: string, classId: string) => {
+    try {
+      await enrollmentApi.unenroll(studentId, classId);
+    } catch (err) {
+      console.error('Failed to unenroll student via API:', err);
+    }
+    setEnrollments((prev) =>
+      prev.filter((e) => !(e.student_id === studentId && e.class_id === classId))
+    );
+  };
+
+  const handleSetStudentClasses = async (studentId: string, classIds: string[]) => {
+    try {
+      const updated = await enrollmentApi.setStudentClasses(studentId, classIds);
+      setEnrollments((prev) => [
+        ...prev.filter((e) => e.student_id !== studentId),
+        ...updated,
+      ]);
+    } catch (err) {
+      console.error('Failed to sync student classes via API:', err);
+      const newEnrs: Enrollment[] = classIds.map((cid) => ({
+        id: `enr-${studentId}-${cid}`,
+        student_id: studentId,
+        class_id: cid,
+        enrolled_at: new Date().toISOString(),
+        status: 'active',
+      }));
+      setEnrollments((prev) => [
+        ...prev.filter((e) => e.student_id !== studentId),
+        ...newEnrs,
+      ]);
+    }
+  };
+
+  const handleAddStudent = async (newStudent: Student, classIds?: string[]) => {
     try {
       const created = await studentApi.create({
         first_name: newStudent.first_name,
@@ -157,18 +221,26 @@ function App() {
         is_minor: newStudent.is_minor,
         guardian_name: newStudent.guardian_name,
         guardian_phone: newStudent.guardian_phone,
-        course_year: newStudent.course_year,
+        course: newStudent.course,
+        academic_year: newStudent.academic_year,
         school_name: newStudent.school_name,
+        course_year: newStudent.course_year,
         status: newStudent.status,
       });
       setStudents((prev) => [created, ...prev.filter((s) => s.id !== created.id)]);
+      if (classIds && classIds.length > 0) {
+        await handleSetStudentClasses(created.id, classIds);
+      }
     } catch (err) {
       console.error('Failed to create student via API:', err);
       setStudents((prev) => [newStudent, ...prev]);
+      if (classIds && classIds.length > 0) {
+        await handleSetStudentClasses(newStudent.id, classIds);
+      }
     }
   };
 
-  const handleUpdateStudent = async (updatedStudent: Student) => {
+  const handleUpdateStudent = async (updatedStudent: Student, classIds?: string[]) => {
     try {
       const updated = await studentApi.update(updatedStudent.id, {
         first_name: updatedStudent.first_name,
@@ -178,18 +250,26 @@ function App() {
         is_minor: updatedStudent.is_minor,
         guardian_name: updatedStudent.guardian_name,
         guardian_phone: updatedStudent.guardian_phone,
-        course_year: updatedStudent.course_year,
+        course: updatedStudent.course,
+        academic_year: updatedStudent.academic_year,
         school_name: updatedStudent.school_name,
+        course_year: updatedStudent.course_year,
         status: updatedStudent.status,
       });
       setStudents((prev) =>
         prev.map((s) => (s.id === updated.id ? updated : s))
       );
+      if (classIds !== undefined) {
+        await handleSetStudentClasses(updatedStudent.id, classIds);
+      }
     } catch (err) {
       console.error('Failed to update student via API:', err);
       setStudents((prev) =>
         prev.map((s) => (s.id === updatedStudent.id ? updatedStudent : s))
       );
+      if (classIds !== undefined) {
+        await handleSetStudentClasses(updatedStudent.id, classIds);
+      }
     }
   };
 
@@ -320,10 +400,12 @@ function App() {
               onAddStudent={handleAddStudent}
               onUpdateStudent={handleUpdateStudent}
               classes={classes}
-              enrollments={mockEnrollments}
+              enrollments={enrollments}
               attendanceHistory={mockAttendanceHistory}
               onNavigateToBilling={() => setActiveTab('invoices')}
               onBatchGenerated={handleAddInvoices}
+              onEnrollStudent={handleEnrollStudent}
+              onUnenrollStudent={handleUnenrollStudent}
             />
           ) : activeTab === 'invoices' ? (
             /* Priority Billing & Invoicing Module */
@@ -334,7 +416,7 @@ function App() {
               onMarkInvoicePaid={handleMarkInvoicePaid}
               classes={classes}
               students={students}
-              enrollments={mockEnrollments}
+              enrollments={enrollments}
               schedules={mockClassSchedules}
               attendanceHistory={mockAttendanceHistory}
             />
@@ -344,9 +426,11 @@ function App() {
               classes={classes}
               onAddClass={handleAddClass}
               onUpdateClass={handleUpdateClass}
-              enrollments={mockEnrollments}
+              enrollments={enrollments}
               students={students}
               schedules={mockClassSchedules}
+              onEnrollStudent={handleEnrollStudent}
+              onUnenrollStudent={handleUnenrollStudent}
             />
           ) : (
             /* Subpage placeholder for remaining modules */

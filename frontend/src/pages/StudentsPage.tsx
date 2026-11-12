@@ -16,7 +16,7 @@ import {
   GraduationCap
 } from 'lucide-react';
 import type { Student, ClassItem, Enrollment, Attendance, StudentStatus, EnrichedInvoice } from '../types';
-import { formatDate } from '../utils/formatters';
+import { formatDate, formatStudentAcademicInfo } from '../utils/formatters';
 import { NewStudentModal } from '../components/NewStudentModal';
 import { StudentDetailModal } from '../components/StudentDetailModal';
 import { BatchInvoiceGeneratorModal } from '../components/BatchInvoiceGeneratorModal';
@@ -25,13 +25,15 @@ import { BatchMultipleWarningModal } from '../components/BatchMultipleWarningMod
 
 interface StudentsPageProps {
   students: Student[];
-  onAddStudent: (student: Student) => void;
-  onUpdateStudent: (student: Student) => void;
+  onAddStudent: (student: Student, classIds?: string[]) => void;
+  onUpdateStudent: (student: Student, classIds?: string[]) => void;
   classes: ClassItem[];
   enrollments: Enrollment[];
   attendanceHistory: Attendance[];
   onNavigateToBilling?: (studentId: string) => void;
   onBatchGenerated?: (invoices: EnrichedInvoice[]) => void;
+  onEnrollStudent?: (studentId: string, classId: string) => void;
+  onUnenrollStudent?: (studentId: string, classId: string) => void;
 }
 
 export const StudentsPage: React.FC<StudentsPageProps> = ({
@@ -43,6 +45,8 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({
   attendanceHistory,
   onNavigateToBilling,
   onBatchGenerated,
+  onEnrollStudent,
+  onUnenrollStudent,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | StudentStatus>('all');
@@ -95,18 +99,20 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({
         s.email.toLowerCase().includes(q) ||
         (s.phone && s.phone.includes(q)) ||
         (s.guardian_name && s.guardian_name.toLowerCase().includes(q)) ||
+        (s.course && s.course.toLowerCase().includes(q)) ||
+        (s.academic_year && s.academic_year.toLowerCase().includes(q)) ||
         (s.course_year && s.course_year.toLowerCase().includes(q)) ||
         (s.school_name && s.school_name.toLowerCase().includes(q))
       );
     });
   }, [students, statusFilter, searchQuery]);
 
-  const handleSaveStudent = (saved: Student) => {
+  const handleSaveStudent = (saved: Student, classIds?: string[]) => {
     const exists = students.some((s) => s.id === saved.id);
     if (exists) {
-      onUpdateStudent(saved);
+      onUpdateStudent(saved, classIds);
     } else {
-      onAddStudent(saved);
+      onAddStudent(saved, classIds);
     }
   };
 
@@ -394,13 +400,11 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({
                             <div className="font-bold text-slate-900 text-xs sm:text-sm">
                               {student.first_name} {student.last_name}
                             </div>
-                            {(student.course_year || student.school_name) && (
+                            {formatStudentAcademicInfo(student) && (
                               <div className="text-indigo-600 font-medium text-[11px] flex items-center gap-1 mt-0.5">
                                 <GraduationCap className="w-3 h-3 text-indigo-500 shrink-0" />
-                                <span className="truncate max-w-[200px]">
-                                  {student.course_year}
-                                  {student.course_year && student.school_name ? ' • ' : ''}
-                                  {student.school_name}
+                                <span className="truncate max-w-[220px]">
+                                  {formatStudentAcademicInfo(student)}
                                 </span>
                               </div>
                             )}
@@ -528,6 +532,14 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({
         }}
         onCreateStudent={handleSaveStudent}
         studentToEdit={studentToEdit}
+        classes={classes}
+        initialClassIds={
+          studentToEdit
+            ? enrollments
+                .filter((e) => e.student_id === studentToEdit.id && e.status === 'active')
+                .map((e) => e.class_id)
+            : []
+        }
       />
 
       {/* Student Detail Drawer Modal */}
@@ -542,6 +554,8 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({
         enrollments={enrollments}
         classes={classes}
         attendanceHistory={attendanceHistory}
+        onEnrollStudent={onEnrollStudent}
+        onUnenrollStudent={onUnenrollStudent}
       />
 
       {/* Warning Modal when selected count is not a multiple of 10 */}

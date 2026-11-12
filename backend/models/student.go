@@ -22,8 +22,10 @@ type Student struct {
 	IsMinor       bool          `json:"is_minor"`
 	GuardianName  *string       `json:"guardian_name,omitempty"`
 	GuardianPhone *string       `json:"guardian_phone,omitempty"`
-	CourseYear    *string       `json:"course_year,omitempty"`
+	Course        *string       `json:"course,omitempty"`
+	AcademicYear  *string       `json:"academic_year,omitempty"`
 	SchoolName    *string       `json:"school_name,omitempty"`
+	CourseYear    *string       `json:"course_year,omitempty"`
 	Status        StudentStatus `json:"status"`
 	CreatedAt     time.Time     `json:"created_at"`
 	UpdatedAt     time.Time     `json:"updated_at"`
@@ -38,8 +40,10 @@ type CreateStudentInput struct {
 	IsMinor       *bool         `json:"is_minor,omitempty"`
 	GuardianName  *string       `json:"guardian_name,omitempty"`
 	GuardianPhone *string       `json:"guardian_phone,omitempty"`
-	CourseYear    *string       `json:"course_year,omitempty"`
+	Course        *string       `json:"course,omitempty"`
+	AcademicYear  *string       `json:"academic_year,omitempty"`
 	SchoolName    *string       `json:"school_name,omitempty"`
+	CourseYear    *string       `json:"course_year,omitempty"`
 	Status        StudentStatus `json:"status,omitempty"`
 }
 
@@ -52,7 +56,9 @@ type UpdateStudentInput struct {
 	IsMinor       *bool          `json:"is_minor,omitempty"`
 	GuardianName  *string        `json:"guardian_name,omitempty"`
 	GuardianPhone *string        `json:"guardian_phone,omitempty"`
-	CourseYear    *string        `json:"course_year,omitempty"`
+	Course        *string        `json:"course,omitempty"`
+	AcademicYear  *string        `json:"academic_year,omitempty"`
 	SchoolName    *string        `json:"school_name,omitempty"`
+	CourseYear    *string        `json:"course_year,omitempty"`
 	Status        *StudentStatus `json:"status,omitempty"`
 }

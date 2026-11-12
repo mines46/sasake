@@ -26,6 +26,8 @@ interface ClassesPageProps {
   students: Student[];
   schedules: ClassSchedule[];
   onTakeAttendance?: (cls: ClassItem) => void;
+  onEnrollStudent?: (studentId: string, classId: string) => void;
+  onUnenrollStudent?: (studentId: string, classId: string) => void;
 }
 
 export const ClassesPage: React.FC<ClassesPageProps> = ({
@@ -36,6 +38,8 @@ export const ClassesPage: React.FC<ClassesPageProps> = ({
   students,
   schedules,
   onTakeAttendance,
+  onEnrollStudent,
+  onUnenrollStudent,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'archived'>('all');
@@ -424,6 +428,8 @@ export const ClassesPage: React.FC<ClassesPageProps> = ({
         enrollments={enrollments}
         students={students}
         schedules={schedules}
+        onEnrollStudent={onEnrollStudent}
+        onUnenrollStudent={onUnenrollStudent}
       />
 
       {/* Roll-call Attendance Modal */}

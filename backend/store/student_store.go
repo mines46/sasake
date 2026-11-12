@@ -35,7 +35,7 @@ func NewStudentStore(pool *pgxpool.Pool) *PostgresStudentStore {
 
 func (s *PostgresStudentStore) GetAll(ctx context.Context, status string, search string) ([]models.Student, error) {
 	query := `
-		SELECT id, first_name, last_name, email, phone, is_minor, guardian_name, guardian_phone, course_year, school_name, status, created_at, updated_at
+		SELECT id, first_name, last_name, email, phone, is_minor, guardian_name, guardian_phone, course, academic_year, school_name, course_year, status, created_at, updated_at
 		FROM students
 		WHERE 1=1
 	`
@@ -50,7 +50,7 @@ func (s *PostgresStudentStore) GetAll(ctx context.Context, status string, search
 
 	if search != "" {
 		searchTerm := "%" + strings.ToLower(search) + "%"
-		query += fmt.Sprintf(" AND (LOWER(first_name) LIKE $%d OR LOWER(last_name) LIKE $%d OR LOWER(email) LIKE $%d OR LOWER(COALESCE(guardian_name, '')) LIKE $%d OR LOWER(COALESCE(course_year, '')) LIKE $%d OR LOWER(COALESCE(school_name, '')) LIKE $%d)", argIdx, argIdx, argIdx, argIdx, argIdx, argIdx)
+		query += fmt.Sprintf(" AND (LOWER(first_name) LIKE $%d OR LOWER(last_name) LIKE $%d OR LOWER(email) LIKE $%d OR LOWER(COALESCE(guardian_name, '')) LIKE $%d OR LOWER(COALESCE(course, '')) LIKE $%d OR LOWER(COALESCE(academic_year, '')) LIKE $%d OR LOWER(COALESCE(school_name, '')) LIKE $%d OR LOWER(COALESCE(course_year, '')) LIKE $%d)", argIdx, argIdx, argIdx, argIdx, argIdx, argIdx, argIdx, argIdx)
 		args = append(args, searchTerm)
 		argIdx++
 	}
@@ -75,13 +75,18 @@ func (s *PostgresStudentStore) GetAll(ctx context.Context, status string, search
 			&st.IsMinor,
 			&st.GuardianName,
 			&st.GuardianPhone,
-			&st.CourseYear,
+			&st.Course,
+			&st.AcademicYear,
 			&st.SchoolName,
+			&st.CourseYear,
 			&st.Status,
 			&st.CreatedAt,
 			&st.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan student row: %w", err)
+		}
+		if st.Course == nil && st.CourseYear != nil {
+			st.Course = st.CourseYear
 		}
 		students = append(students, st)
 	}
@@ -95,7 +100,7 @@ func (s *PostgresStudentStore) GetAll(ctx context.Context, status string, search
 
 func (s *PostgresStudentStore) GetByID(ctx context.Context, id string) (*models.Student, error) {
 	query := `
-		SELECT id, first_name, last_name, email, phone, is_minor, guardian_name, guardian_phone, course_year, school_name, status, created_at, updated_at
+		SELECT id, first_name, last_name, email, phone, is_minor, guardian_name, guardian_phone, course, academic_year, school_name, course_year, status, created_at, updated_at
 		FROM students
 		WHERE id = $1
 	`
@@ -109,8 +114,10 @@ func (s *PostgresStudentStore) GetByID(ctx context.Context, id string) (*models.
 		&st.IsMinor,
 		&st.GuardianName,
 		&st.GuardianPhone,
-		&st.CourseYear,
+		&st.Course,
+		&st.AcademicYear,
 		&st.SchoolName,
+		&st.CourseYear,
 		&st.Status,
 		&st.CreatedAt,
 		&st.UpdatedAt,
@@ -120,6 +127,10 @@ func (s *PostgresStudentStore) GetByID(ctx context.Context, id string) (*models.
 			return nil, ErrNotFound
 		}
 		return nil, fmt.Errorf("failed to fetch student by id: %w", err)
+	}
+
+	if st.Course == nil && st.CourseYear != nil {
+		st.Course = st.CourseYear
 	}
 
 	return &st, nil
@@ -138,10 +149,18 @@ func (s *PostgresStudentStore) Create(ctx context.Context, input models.CreateSt
 		isMinor = true
 	}
 
+	course := input.Course
+	if course == nil && input.CourseYear != nil {
+		course = input.CourseYear
+	}
+	academicYear := input.AcademicYear
+	schoolName := input.SchoolName
+	courseYear := input.CourseYear
+
 	query := `
-		INSERT INTO students (first_name, last_name, email, phone, is_minor, guardian_name, guardian_phone, course_year, school_name, status)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-		RETURNING id, first_name, last_name, email, phone, is_minor, guardian_name, guardian_phone, course_year, school_name, status, created_at, updated_at
+		INSERT INTO students (first_name, last_name, email, phone, is_minor, guardian_name, guardian_phone, course, academic_year, school_name, course_year, status)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		RETURNING id, first_name, last_name, email, phone, is_minor, guardian_name, guardian_phone, course, academic_year, school_name, course_year, status, created_at, updated_at
 	`
 
 	var st models.Student
@@ -155,8 +174,10 @@ func (s *PostgresStudentStore) Create(ctx context.Context, input models.CreateSt
 		isMinor,
 		input.GuardianName,
 		input.GuardianPhone,
-		input.CourseYear,
-		input.SchoolName,
+		course,
+		academicYear,
+		schoolName,
+		courseYear,
 		status,
 	).Scan(
 		&st.ID,
@@ -167,8 +188,10 @@ func (s *PostgresStudentStore) Create(ctx context.Context, input models.CreateSt
 		&st.IsMinor,
 		&st.GuardianName,
 		&st.GuardianPhone,
-		&st.CourseYear,
+		&st.Course,
+		&st.AcademicYear,
 		&st.SchoolName,
+		&st.CourseYear,
 		&st.Status,
 		&st.CreatedAt,
 		&st.UpdatedAt,
@@ -218,13 +241,23 @@ func (s *PostgresStudentStore) Update(ctx context.Context, id string, input mode
 	if input.GuardianPhone != nil {
 		guardianPhone = input.GuardianPhone
 	}
-	courseYear := current.CourseYear
-	if input.CourseYear != nil {
-		courseYear = input.CourseYear
+	course := current.Course
+	if input.Course != nil {
+		course = input.Course
+	} else if input.CourseYear != nil {
+		course = input.CourseYear
+	}
+	academicYear := current.AcademicYear
+	if input.AcademicYear != nil {
+		academicYear = input.AcademicYear
 	}
 	schoolName := current.SchoolName
 	if input.SchoolName != nil {
 		schoolName = input.SchoolName
+	}
+	courseYear := current.CourseYear
+	if input.CourseYear != nil {
+		courseYear = input.CourseYear
 	}
 	status := current.Status
 	if input.Status != nil {
@@ -233,9 +266,9 @@ func (s *PostgresStudentStore) Update(ctx context.Context, id string, input mode
 
 	query := `
 		UPDATE students
-		SET first_name = $1, last_name = $2, email = $3, phone = $4, is_minor = $5, guardian_name = $6, guardian_phone = $7, course_year = $8, school_name = $9, status = $10, updated_at = $11
-		WHERE id = $12
-		RETURNING id, first_name, last_name, email, phone, is_minor, guardian_name, guardian_phone, course_year, school_name, status, created_at, updated_at
+		SET first_name = $1, last_name = $2, email = $3, phone = $4, is_minor = $5, guardian_name = $6, guardian_phone = $7, course = $8, academic_year = $9, school_name = $10, course_year = $11, status = $12, updated_at = $13
+		WHERE id = $14
+		RETURNING id, first_name, last_name, email, phone, is_minor, guardian_name, guardian_phone, course, academic_year, school_name, course_year, status, created_at, updated_at
 	`
 
 	var updated models.Student
@@ -249,8 +282,10 @@ func (s *PostgresStudentStore) Update(ctx context.Context, id string, input mode
 		isMinor,
 		guardianName,
 		guardianPhone,
-		courseYear,
+		course,
+		academicYear,
 		schoolName,
+		courseYear,
 		status,
 		time.Now(),
 		id,
@@ -263,8 +298,10 @@ func (s *PostgresStudentStore) Update(ctx context.Context, id string, input mode
 		&updated.IsMinor,
 		&updated.GuardianName,
 		&updated.GuardianPhone,
-		&updated.CourseYear,
+		&updated.Course,
+		&updated.AcademicYear,
 		&updated.SchoolName,
+		&updated.CourseYear,
 		&updated.Status,
 		&updated.CreatedAt,
 		&updated.UpdatedAt,

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Users, ChevronRight, Phone, ShieldCheck } from 'lucide-react';
 import type { Student } from '../types';
+import { formatStudentAcademicInfo } from '../utils/formatters';
 
 interface StudentListPreviewProps {
   students: Student[];
@@ -70,13 +71,14 @@ export const StudentListPreview: React.FC<StudentListPreviewProps> = ({
                         {student.status}
                       </span>
                     </div>
-                    {(student.course_year || student.school_name) && (
-                      <p className="text-[11px] text-indigo-600 font-medium truncate">
-                        {student.course_year}
-                        {student.course_year && student.school_name ? ' • ' : ''}
-                        {student.school_name}
-                      </p>
-                    )}
+                    {(() => {
+                      const academicText = formatStudentAcademicInfo(student);
+                      return academicText ? (
+                        <p className="text-[11px] text-indigo-600 font-medium truncate">
+                          {academicText}
+                        </p>
+                      ) : null;
+                    })()}
                     <p className="text-xs text-slate-400 truncate">{student.email}</p>
                   </div>
                 </div>

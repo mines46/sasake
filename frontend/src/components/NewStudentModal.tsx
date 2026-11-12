@@ -1,22 +1,28 @@
 import { useState } from 'react';
-import { X, UserPlus, Shield, UserCheck, CheckCircle2, GraduationCap, School } from 'lucide-react';
-import type { Student, StudentStatus } from '../types';
+import { X, UserPlus, Shield, UserCheck, GraduationCap, School, BookOpen } from 'lucide-react';
+import type { Student, StudentStatus, ClassItem } from '../types';
 
 interface NewStudentModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onCreateStudent: (student: Student) => void;
+  onCreateStudent: (student: Student, classIds?: string[]) => void;
   studentToEdit?: Student | null;
+  classes?: ClassItem[];
+  initialClassIds?: string[];
 }
 
 interface FormInnerProps {
   studentToEdit?: Student | null;
-  onSubmit: (student: Student) => void;
+  classes?: ClassItem[];
+  initialClassIds?: string[];
+  onSubmit: (student: Student, classIds: string[]) => void;
   onClose: () => void;
 }
 
 const StudentFormInner: React.FC<FormInnerProps> = ({
   studentToEdit,
+  classes = [],
+  initialClassIds = [],
   onSubmit,
   onClose,
 }) => {
@@ -24,8 +30,10 @@ const StudentFormInner: React.FC<FormInnerProps> = ({
   const [lastName, setLastName] = useState(studentToEdit?.last_name || '');
   const [email, setEmail] = useState(studentToEdit?.email || '');
   const [phone, setPhone] = useState(studentToEdit?.phone || '');
-  const [courseYear, setCourseYear] = useState(studentToEdit?.course_year || '');
+  const [course, setCourse] = useState(studentToEdit?.course || studentToEdit?.course_year || '');
+  const [academicYear, setAcademicYear] = useState(studentToEdit?.academic_year || '');
   const [schoolName, setSchoolName] = useState(studentToEdit?.school_name || '');
+  const [selectedClassIds, setSelectedClassIds] = useState<string[]>(initialClassIds);
   
   // Default to false (most students are adults over 18)
   const [isMinor, setIsMinor] = useState<boolean>(
@@ -55,18 +63,20 @@ const StudentFormInner: React.FC<FormInnerProps> = ({
       is_minor: isMinor,
       guardian_name: isMinor ? (guardianName.trim() || undefined) : undefined,
       guardian_phone: isMinor ? (guardianPhone.trim() || undefined) : undefined,
-      course_year: courseYear.trim() || undefined,
+      course: course.trim() || undefined,
+      academic_year: academicYear.trim() || undefined,
       school_name: schoolName.trim() || undefined,
+      course_year: course.trim() ? (academicYear.trim() ? `${course.trim()} (${academicYear.trim()})` : course.trim()) : undefined,
       status,
       created_at: studentToEdit ? studentToEdit.created_at : new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
 
-    onSubmit(studentData);
+    onSubmit(studentData, selectedClassIds);
   };
 
   return (
-    <form onSubmit={handleSubmit} className="p-5 space-y-4">
+    <form onSubmit={handleSubmit} className="p-5 space-y-4 max-h-[85vh] overflow-y-auto">
       {/* Student Personal Info */}
       <div className="grid grid-cols-2 gap-3">
         <div>
@@ -125,95 +135,193 @@ const StudentFormInner: React.FC<FormInnerProps> = ({
         </div>
       </div>
 
-      {/* Academic Background / Course & School */}
-      <div className="grid grid-cols-2 gap-3">
+      {studentToEdit && (
         <div>
-          <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1.5">
-            <GraduationCap className="w-3.5 h-3.5 text-indigo-600" />
-            Curso y Año Académico
+          <label className="block text-xs font-semibold text-slate-700 mb-1">
+            Estado del Alumno
           </label>
-          <input
-            type="text"
-            value={courseYear}
-            onChange={(e) => setCourseYear(e.target.value)}
-            placeholder="ej. 2º Bachillerato, 4º ESO..."
+          <select
+            value={status}
+            onChange={(e) => setStatus(e.target.value as StudentStatus)}
             className="w-full text-sm bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-          />
+          >
+            <option value="active">Activo (Active)</option>
+            <option value="inactive">Inactivo (Inactive)</option>
+            <option value="suspended">Suspendido (Suspended)</option>
+          </select>
         </div>
-        <div>
-          <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1.5">
-            <School className="w-3.5 h-3.5 text-indigo-600" />
-            Centro Educativo / Instituto
-          </label>
-          <input
-            type="text"
-            value={schoolName}
-            onChange={(e) => setSchoolName(e.target.value)}
-            placeholder="ej. IES Virgen Blanca"
-            className="w-full text-sm bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-          />
-        </div>
-      </div>
+      )}
 
-      <div>
-        <label className="block text-xs font-semibold text-slate-700 mb-1">
-          Estado de Matrícula
-        </label>
-        <select
-          value={status}
-          onChange={(e) => setStatus(e.target.value as StudentStatus)}
-          className="w-full text-sm bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 font-medium"
-        >
-          <option value="active">Activo (Matriculado y Asistiendo)</option>
-          <option value="inactive">Inactivo (En pausa / Baja)</option>
-          <option value="suspended">Suspendido</option>
-        </select>
-      </div>
-
-      {/* Minor / Requires Tutor Checkbox Selector */}
-      <div className="pt-2 border-t border-slate-100">
-        <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 transition-colors">
-          <label className="flex items-start gap-3 cursor-pointer select-none">
+      {/* Academic Background / Course, Year & School */}
+      <div className="space-y-2.5 pt-1">
+        <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block flex items-center gap-1.5">
+          <GraduationCap className="w-4 h-4 text-indigo-600" />
+          Información Académica (Estudios, Año y Centro)
+        </span>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Curso / Grado / Estudios
+            </label>
             <input
-              type="checkbox"
-              checked={isMinor}
-              onChange={(e) => setIsMinor(e.target.checked)}
-              className="w-4 h-4 mt-0.5 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500 cursor-pointer"
+              type="text"
+              value={course}
+              onChange={(e) => setCourse(e.target.value)}
+              placeholder="ej. Grado Biología, Bachillerato..."
+              className="w-full text-sm bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
             />
-            <div className="text-xs">
-              <span className="font-bold text-slate-900 flex items-center gap-1.5">
-                <Shield className="w-3.5 h-3.5 text-indigo-600" />
-                El alumno es menor de 18 años / Requiere tutor legal
-              </span>
-              <span className="text-slate-500 text-[11px] block mt-0.5 leading-relaxed">
-                {isMinor
-                  ? 'Se habilitan los campos para registrar los datos del padre, madre o tutor legal responsable.'
-                  : 'Desmarcado por defecto: la mayoría de alumnos son mayores de edad (+18 años) con contacto directo.'}
-              </span>
-            </div>
-          </label>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Año / Nivel
+            </label>
+            <input
+              type="text"
+              value={academicYear}
+              onChange={(e) => setAcademicYear(e.target.value)}
+              placeholder="ej. 2º año, 4º, 1º..."
+              className="w-full text-sm bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1">
+              <School className="w-3.5 h-3.5 text-slate-400" />
+              Centro / Universidad / Instituto
+            </label>
+            <input
+              type="text"
+              value={schoolName}
+              onChange={(e) => setSchoolName(e.target.value)}
+              placeholder="ej. ULE, IES Virgen Blanca..."
+              className="w-full text-sm bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+            />
+          </div>
         </div>
       </div>
 
-      {/* Adult Note vs Guardian Information Section */}
-      {!isMinor ? (
-        <div className="p-3 rounded-xl bg-emerald-50/80 border border-emerald-200/70 text-xs text-emerald-800 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>
-            <strong>Alumno mayor de edad (+18 años):</strong> No requiere tutor legal. Toda la comunicación y los recibos se emiten a su nombre directamente.
+      {/* Class Enrollments Section */}
+      {classes && classes.length > 0 && (
+        <div className="space-y-2 pt-1 border-t border-slate-100">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block flex items-center gap-1.5">
+              <BookOpen className="w-4 h-4 text-indigo-600" />
+              Asignación a Clases ({selectedClassIds.length} seleccionada{selectedClassIds.length === 1 ? '' : 's'})
+            </span>
+            <span className="text-[11px] text-slate-400">
+              Selecciona las clases en las que matricular al alumno
+            </span>
+          </div>
+
+          <div className="max-h-44 overflow-y-auto space-y-1.5 border border-slate-200 rounded-xl p-2 bg-slate-50/50">
+            {classes.filter((c) => c.is_active).map((cls) => {
+              const isSelected = selectedClassIds.includes(cls.id);
+              return (
+                <label
+                  key={cls.id}
+                  className={`flex items-center justify-between p-2 rounded-lg border transition-all cursor-pointer ${
+                    isSelected
+                      ? 'bg-indigo-50/90 border-indigo-200 text-indigo-950 font-medium'
+                      : 'bg-white border-slate-200/80 hover:bg-slate-100/70 text-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedClassIds((prev) => [...prev, cls.id]);
+                        } else {
+                          setSelectedClassIds((prev) => prev.filter((id) => id !== cls.id));
+                        }
+                      }}
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-4 h-4 cursor-pointer"
+                    />
+                    <div>
+                      <div className="text-xs font-bold text-slate-900">{cls.name}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {cls.instructor_name ? `Prof. ${cls.instructor_name}` : 'Sin profesor'} • {cls.class_type === 'individual' ? 'Individual' : 'Grupal'}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-xs font-mono font-bold text-indigo-600">
+                      ${cls.cost_per_session_cents / 100}
+                    </span>
+                    <span className="text-[10px] text-slate-400 ml-0.5">/sesión</span>
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Minor vs Adult Selection */}
+      <div className="p-3.5 bg-slate-50 border border-slate-200/90 rounded-xl space-y-3">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+            <Shield className="w-4 h-4 text-indigo-600" />
+            Régimen de Tutoría y Mayoría de Edad
+          </span>
+          <span className="text-[11px] text-slate-500">
+            {isMinor ? 'Requiere tutor legal' : 'Adulto independiente (+18)'}
           </span>
         </div>
-      ) : (
-        <div className="p-4 rounded-xl bg-indigo-50/50 border border-indigo-100 space-y-3 animate-in fade-in duration-150">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-950">
-            <UserCheck className="w-3.5 h-3.5 text-indigo-600" />
-            <span>Datos del Tutor o Representante Legal</span>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setIsMinor(false)}
+            className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+              !isMinor
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-900 font-semibold shadow-2xs'
+                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 text-xs font-bold">
+              <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
+              Mayor de Edad (+18)
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              Sin tutor. Datos de contacto directos.
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsMinor(true)}
+            className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+              isMinor
+                ? 'bg-amber-50 border-amber-300 text-amber-900 font-semibold shadow-2xs'
+                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 text-xs font-bold">
+              <Shield className="w-3.5 h-3.5 text-amber-600" />
+              Menor de Edad (con Tutor)
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              Requiere datos del tutor para recibos.
+            </div>
+          </button>
+        </div>
+      </div>
+
+      {/* Guardian Fields (If Minor) */}
+      {isMinor && (
+        <div className="p-3.5 bg-amber-50/60 border border-amber-200/80 rounded-xl space-y-3 animate-in fade-in duration-200">
+          <div className="flex items-center gap-2">
+            <Shield className="w-4 h-4 text-amber-600" />
+            <span className="text-xs font-bold text-amber-900">
+              Datos del Padre, Madre o Tutor Legal
+            </span>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Nombre del Tutor / Padre / Madre *
+                Nombre y Apellidos del Tutor *
               </label>
               <input
                 type="text"
@@ -265,6 +373,8 @@ export const NewStudentModal: React.FC<NewStudentModalProps> = ({
   onClose,
   onCreateStudent,
   studentToEdit,
+  classes = [],
+  initialClassIds = [],
 }) => {
   if (!isOpen) return null;
 
@@ -285,7 +395,7 @@ export const NewStudentModal: React.FC<NewStudentModalProps> = ({
                 {studentToEdit ? 'Editar Ficha de Alumno' : 'Registrar Nuevo Alumno'}
               </h3>
               <p className="text-xs text-slate-500">
-                {studentToEdit ? 'Actualizar información del alumno y tutor legal' : 'Ficha de contacto del alumno y tutor (si es menor)'}
+                {studentToEdit ? 'Actualizar información del alumno y clases asignadas' : 'Ficha de contacto del alumno y asignación a clases'}
               </p>
             </div>
           </div>
@@ -301,8 +411,10 @@ export const NewStudentModal: React.FC<NewStudentModalProps> = ({
         <StudentFormInner
           key={studentToEdit ? studentToEdit.id : 'new'}
           studentToEdit={studentToEdit}
-          onSubmit={(data) => {
-            onCreateStudent(data);
+          classes={classes}
+          initialClassIds={initialClassIds}
+          onSubmit={(data, classIds) => {
+            onCreateStudent(data, classIds);
             onClose();
           }}
           onClose={onClose}

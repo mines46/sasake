@@ -65,6 +65,8 @@ func (m *mockStudentStore) Create(ctx context.Context, input models.CreateStuden
 		IsMinor:       isMinor,
 		GuardianName:  input.GuardianName,
 		GuardianPhone: input.GuardianPhone,
+		Course:        input.Course,
+		AcademicYear:  input.AcademicYear,
 		CourseYear:    input.CourseYear,
 		SchoolName:    input.SchoolName,
 		Status:        input.Status,
@@ -85,6 +87,12 @@ func (m *mockStudentStore) Update(ctx context.Context, id string, input models.U
 	}
 	if input.LastName != nil {
 		s.LastName = *input.LastName
+	}
+	if input.Course != nil {
+		s.Course = input.Course
+	}
+	if input.AcademicYear != nil {
+		s.AcademicYear = input.AcademicYear
 	}
 	if input.CourseYear != nil {
 		s.CourseYear = input.CourseYear

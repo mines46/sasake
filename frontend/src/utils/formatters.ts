@@ -84,3 +84,28 @@ export function getDayName(dayNumber: number): string {
   const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
   return days[dayNumber - 1] || 'Unknown';
 }
+
+export function formatStudentAcademicInfo(student?: {
+  course?: string;
+  academic_year?: string;
+  school_name?: string;
+  course_year?: string;
+} | null): string {
+  if (!student) return '';
+  const course = student.course || student.course_year;
+  const parts: string[] = [];
+
+  if (course && student.academic_year) {
+    parts.push(`${course} (${student.academic_year})`);
+  } else if (course) {
+    parts.push(course);
+  } else if (student.academic_year) {
+    parts.push(student.academic_year);
+  }
+
+  if (student.school_name) {
+    parts.push(student.school_name);
+  }
+
+  return parts.join(' • ');
+}
