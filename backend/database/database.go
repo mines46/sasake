@@ -3,13 +3,16 @@ package database
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// ConnectPool establishes a connection pool to PostgreSQL using pgxpool
+// ConnectPool establishes a resilient connection pool to PostgreSQL using pgxpool.
+// Configured for non-blocking startup and aggressive health-checking so the application
+// can boot before the database and automatically reconnect after external drive or container restarts.
 func ConnectPool(ctx context.Context) (*pgxpool.Pool, error) {
 	connStr := os.Getenv("DATABASE_URL")
 	if connStr == "" {
@@ -41,22 +44,26 @@ func ConnectPool(ctx context.Context) (*pgxpool.Pool, error) {
 	}
 
 	config.MaxConns = 25
-	config.MinConns = 2
-	config.MaxConnLifetime = 1 * time.Hour
-	config.MaxConnIdleTime = 30 * time.Minute
+	// MinConns = 0 allows the pool to initialize lazily without blocking at boot if DB is temporarily offline
+	config.MinConns = 0
+	config.MaxConnLifetime = 30 * time.Minute
+	config.MaxConnIdleTime = 5 * time.Minute
+	// HealthCheckPeriod ensures broken sockets from restarted DBs or disconnected drives are purged within 2 seconds
+	config.HealthCheckPeriod = 2 * time.Second
 
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create connection pool: %w", err)
 	}
 
-	// Ping with a short timeout to verify credentials/connectivity
-	pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	// Verify connectivity at startup, but do not close pool or exit if DB is not ready yet
+	pingCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 
 	if err := pool.Ping(pingCtx); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("database ping failed: %w", err)
+		log.Printf("[WARNING] PostgreSQL is not reachable at startup (%v). Resilient pool active: SasaKe will start and automatically reconnect as soon as database is ready.", err)
+	} else {
+		log.Println("[SUCCESS] Connected to PostgreSQL pool successfully.")
 	}
 
 	return pool, nil

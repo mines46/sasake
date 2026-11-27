@@ -34,7 +34,7 @@ func (h *StudentHandler) ListStudents(w http.ResponseWriter, r *http.Request) {
 
 	students, err := h.store.GetAll(r.Context(), status, search)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to list students: "+err.Error())
+		writeDBError(w, "failed to list students", err)
 		return
 	}
 
@@ -58,7 +58,7 @@ func (h *StudentHandler) GetStudent(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusNotFound, "student not found")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to get student: "+err.Error())
+		writeDBError(w, "failed to get student", err)
 		return
 	}
 
@@ -87,7 +87,7 @@ func (h *StudentHandler) CreateStudent(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusConflict, "a student with this email address already exists")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to create student: "+err.Error())
+		writeDBError(w, "failed to create student", err)
 		return
 	}
 
@@ -117,7 +117,7 @@ func (h *StudentHandler) UpdateStudent(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusConflict, "a student with this email address already exists")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to update student: "+err.Error())
+		writeDBError(w, "failed to update student", err)
 		return
 	}
 
@@ -136,19 +136,10 @@ func (h *StudentHandler) DeleteStudent(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusNotFound, "student not found")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to delete student: "+err.Error())
+		writeDBError(w, "failed to delete student", err)
 		return
 	}
 
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func writeJSON(w http.ResponseWriter, statusCode int, data any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(statusCode)
-	_ = json.NewEncoder(w).Encode(data)
-}
-
-func writeJSONError(w http.ResponseWriter, statusCode int, message string) {
-	writeJSON(w, statusCode, map[string]string{"error": message})
-}

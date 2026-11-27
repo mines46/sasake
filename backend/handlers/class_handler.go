@@ -47,7 +47,7 @@ func (h *ClassHandler) ListClasses(w http.ResponseWriter, r *http.Request) {
 
 	classes, err := h.store.GetAll(r.Context(), activeOnly, search)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to list classes: "+err.Error())
+		writeDBError(w, "failed to list classes", err)
 		return
 	}
 
@@ -71,7 +71,7 @@ func (h *ClassHandler) GetClass(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusNotFound, "class not found")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to get class: "+err.Error())
+		writeDBError(w, "failed to get class", err)
 		return
 	}
 
@@ -103,7 +103,7 @@ func (h *ClassHandler) CreateClass(w http.ResponseWriter, r *http.Request) {
 
 	c, err := h.store.Create(r.Context(), input)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to create class: "+err.Error())
+		writeDBError(w, "failed to create class", err)
 		return
 	}
 
@@ -148,7 +148,7 @@ func (h *ClassHandler) UpdateClass(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusNotFound, "class not found")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to update class: "+err.Error())
+		writeDBError(w, "failed to update class", err)
 		return
 	}
 
@@ -167,7 +167,7 @@ func (h *ClassHandler) DeleteClass(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusNotFound, "class not found")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to delete class: "+err.Error())
+		writeDBError(w, "failed to delete class", err)
 		return
 	}
 
@@ -183,7 +183,7 @@ func (h *ClassHandler) GetClassSchedules(w http.ResponseWriter, r *http.Request)
 
 	schedules, err := h.store.GetSchedules(r.Context(), id)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to get schedules: "+err.Error())
+		writeDBError(w, "failed to get schedules", err)
 		return
 	}
 
@@ -221,7 +221,7 @@ func (h *ClassHandler) AddClassSchedule(w http.ResponseWriter, r *http.Request) 
 
 	schedule, err := h.store.AddSchedule(r.Context(), id, input)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to add schedule: "+err.Error())
+		writeDBError(w, "failed to add schedule", err)
 		return
 	}
 
@@ -240,7 +240,7 @@ func (h *ClassHandler) DeleteClassSchedule(w http.ResponseWriter, r *http.Reques
 			writeJSONError(w, http.StatusNotFound, "schedule not found")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to delete schedule: "+err.Error())
+		writeDBError(w, "failed to delete schedule", err)
 		return
 	}
 

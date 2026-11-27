@@ -36,7 +36,7 @@ func (h *InvoiceHandler) ListInvoices(w http.ResponseWriter, r *http.Request) {
 
 	invoices, err := h.store.GetAll(r.Context(), status, search)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to list invoices: "+err.Error())
+		writeDBError(w, "failed to list invoices", err)
 		return
 	}
 
@@ -60,7 +60,7 @@ func (h *InvoiceHandler) GetInvoice(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusNotFound, "invoice not found")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to get invoice: "+err.Error())
+		writeDBError(w, "failed to get invoice", err)
 		return
 	}
 
@@ -89,7 +89,7 @@ func (h *InvoiceHandler) CalculateAttendanceBilling(w http.ResponseWriter, r *ht
 
 	result, err := h.store.CalculateAttendanceBilling(r.Context(), input)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to calculate billing: "+err.Error())
+		writeDBError(w, "failed to calculate billing", err)
 		return
 	}
 
@@ -118,7 +118,7 @@ func (h *InvoiceHandler) GenerateAttendanceInvoice(w http.ResponseWriter, r *htt
 
 	invoice, err := h.store.GenerateAttendanceInvoice(r.Context(), input)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to generate invoice: "+err.Error())
+		writeDBError(w, "failed to generate invoice", err)
 		return
 	}
 
@@ -146,7 +146,7 @@ func (h *InvoiceHandler) GenerateBatchInvoices(w http.ResponseWriter, r *http.Re
 
 	invoices, err := h.store.GenerateBatchAttendanceInvoices(r.Context(), input)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to generate batch invoices: "+err.Error())
+		writeDBError(w, "failed to generate batch invoices", err)
 		return
 	}
 
@@ -184,7 +184,7 @@ func (h *InvoiceHandler) UpdateInvoiceStatus(w http.ResponseWriter, r *http.Requ
 			writeJSONError(w, http.StatusNotFound, "invoice not found")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to update status: "+err.Error())
+		writeDBError(w, "failed to update status", err)
 		return
 	}
 
@@ -203,7 +203,7 @@ func (h *InvoiceHandler) DeleteInvoice(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusNotFound, "invoice not found")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to delete invoice: "+err.Error())
+		writeDBError(w, "failed to delete invoice", err)
 		return
 	}
 

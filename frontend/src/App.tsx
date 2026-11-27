@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
 import { LoginPage } from './components/LoginPage';
@@ -53,14 +53,54 @@ function App() {
   const [classes, setClasses] = useState<ClassItem[]>([]);
   const [enrollments, setEnrollments] = useState<Enrollment[]>(mockEnrollments);
 
-  // Fetch live academy data on login
-  useEffect(() => {
+  const [dbStatus, setDbStatus] = useState<'connected' | 'disconnected'>('connected');
+  const [isSyncing, setIsSyncing] = useState(false);
+
+  // Fetch live academy data on login and upon reconnect
+  const loadLiveData = useCallback(async () => {
     if (!currentUser || currentUser.role === 'admin') {
       return;
     }
+    setIsSyncing(true);
+    try {
+      const [studentsRes, classesRes, invoicesRes, enrollmentsRes] = await Promise.allSettled([
+        studentApi.getAll(),
+        classApi.getAll(),
+        invoiceApi.getAll(),
+        enrollmentApi.getAll(),
+      ]);
 
+      if (studentsRes.status === 'fulfilled') {
+        setStudents(studentsRes.value);
+      }
+      if (classesRes.status === 'fulfilled') {
+        setClasses(classesRes.value);
+      }
+      if (invoicesRes.status === 'fulfilled') {
+        setInvoices(invoicesRes.value);
+      }
+      if (enrollmentsRes.status === 'fulfilled') {
+        setEnrollments(enrollmentsRes.value);
+      }
+
+      if (
+        studentsRes.status === 'fulfilled' ||
+        classesRes.status === 'fulfilled' ||
+        invoicesRes.status === 'fulfilled' ||
+        enrollmentsRes.status === 'fulfilled'
+      ) {
+        setDbStatus('connected');
+      }
+    } catch (err) {
+      console.error('Failed to load live data:', err);
+    } finally {
+      setIsSyncing(false);
+    }
+  }, [currentUser]);
+
+  useEffect(() => {
     let isMounted = true;
-    const loadLiveData = async () => {
+    const fetchInitialData = async () => {
       try {
         const [studentsRes, classesRes, invoicesRes, enrollmentsRes] = await Promise.allSettled([
           studentApi.getAll(),
@@ -68,32 +108,67 @@ function App() {
           invoiceApi.getAll(),
           enrollmentApi.getAll(),
         ]);
-
         if (!isMounted) return;
-
-        if (studentsRes.status === 'fulfilled') {
-          setStudents(studentsRes.value);
-        }
-        if (classesRes.status === 'fulfilled') {
-          setClasses(classesRes.value);
-        }
-        if (invoicesRes.status === 'fulfilled') {
-          setInvoices(invoicesRes.value);
-        }
-        if (enrollmentsRes.status === 'fulfilled') {
-          setEnrollments(enrollmentsRes.value);
+        if (studentsRes.status === 'fulfilled') setStudents(studentsRes.value);
+        if (classesRes.status === 'fulfilled') setClasses(classesRes.value);
+        if (invoicesRes.status === 'fulfilled') setInvoices(invoicesRes.value);
+        if (enrollmentsRes.status === 'fulfilled') setEnrollments(enrollmentsRes.value);
+        if (
+          studentsRes.status === 'fulfilled' ||
+          classesRes.status === 'fulfilled' ||
+          invoicesRes.status === 'fulfilled' ||
+          enrollmentsRes.status === 'fulfilled'
+        ) {
+          setDbStatus('connected');
         }
       } catch (err) {
         console.error('Failed to load live data:', err);
       }
     };
 
-    loadLiveData();
-
+    if (currentUser && currentUser.role !== 'admin') {
+      fetchInitialData();
+    }
     return () => {
       isMounted = false;
     };
   }, [currentUser]);
+
+  // Periodic health check and auto-refresh when DB recovers
+  useEffect(() => {
+    if (!currentUser) return;
+
+    let active = true;
+    const checkHealth = async () => {
+      try {
+        const res = await fetch('/api/health');
+        if (!res.ok) {
+          if (active) setDbStatus('disconnected');
+          return;
+        }
+        const data = await res.json();
+        if (active) {
+          const newStatus = data.database === 'connected' ? 'connected' : 'disconnected';
+          setDbStatus((prev) => {
+            if (prev === 'disconnected' && newStatus === 'connected') {
+              loadLiveData();
+            }
+            return newStatus;
+          });
+        }
+      } catch {
+        if (active) setDbStatus('disconnected');
+      }
+    };
+
+    const intervalTime = dbStatus === 'disconnected' ? 4000 : 15000;
+    const timer = setInterval(checkHealth, intervalTime);
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [currentUser, dbStatus, loadLiveData]);
 
   // Quick action modal triggers
   const [isNewStudentOpen, setIsNewStudentOpen] = useState(false);
@@ -365,6 +440,27 @@ function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
+        {dbStatus === 'disconnected' && (
+          <div className="bg-amber-500/15 border-b border-amber-500/30 text-amber-900 px-4 py-2.5 text-xs sm:text-sm flex items-center justify-between gap-3 sticky top-0 z-50 backdrop-blur-xs">
+            <div className="flex items-center gap-2">
+              <span className="flex h-2 w-2 relative">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
+              </span>
+              <span>
+                <strong>Base de datos desconectada</strong> (disco externo o contenedor reiniciando). Reconectando automáticamente...
+              </span>
+            </div>
+            <button
+              onClick={() => loadLiveData()}
+              disabled={isSyncing}
+              className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded text-xs font-medium transition-colors cursor-pointer"
+            >
+              {isSyncing ? 'Conectando...' : 'Reintentar'}
+            </button>
+          </div>
+        )}
+
         {/* Top Header */}
         <Header
           onToggleSidebar={() => setSidebarOpen((prev) => !prev)}

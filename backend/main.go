@@ -33,68 +33,33 @@ func main() {
 		port = "8080"
 	}
 
-	// 2. Connect to PostgreSQL
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	pool, err := database.ConnectPool(ctx)
+	// 2. Connect to PostgreSQL (Resilient non-blocking connection pool)
+	pool, err := database.ConnectPool(context.Background())
 	if err != nil {
-		log.Printf("[WARNING] Could not establish live database connection: %v", err)
-		log.Println("[INFO] Server will start, but database-dependent endpoints will return errors until DB is reachable.")
-	} else {
-		defer pool.Close()
-		log.Println("[SUCCESS] Connected to PostgreSQL pool successfully.")
+		log.Fatalf("[FATAL] Could not initialize PostgreSQL configuration: %v", err)
 	}
+	defer pool.Close()
 
-	// 3. Initialize Stores & Handlers
-	var studentStore store.StudentStore
-	var classStore store.ClassStore
-	var attendanceStore store.AttendanceStore
-	var invoiceStore store.InvoiceStore
-	var userStore store.UserStore
-	var enrollmentStore store.EnrollmentStore
-	if pool != nil {
-		// Auto-apply schema definitions if database is fresh or empty
-		schemaPaths := []string{
-			"database/schema.sql",
-			"../database/schema.sql",
-			"../../database/schema.sql",
-		}
-		for _, sp := range schemaPaths {
-			if data, err := os.ReadFile(sp); err == nil {
-				log.Printf("[INFO] Ensuring database schema from %s", sp)
-				initCtx, initCancel := context.WithTimeout(context.Background(), 15*time.Second)
-				if _, err := pool.Exec(initCtx, string(data)); err != nil {
-					log.Printf("[WARNING] Could not apply schema definitions: %v", err)
-				} else {
-					log.Println("[SUCCESS] Database schema verified and active.")
-				}
-				initCancel()
-				break
-			}
-		}
+	// 3. Initialize Stores
+	studentStore := store.NewStudentStore(pool)
+	classStore := store.NewClassStore(pool)
+	attendanceStore := store.NewAttendanceStore(pool)
+	invoiceStore := store.NewInvoiceStore(pool)
+	userStore := store.NewUserStore(pool)
+	enrollmentStore := store.NewEnrollmentStore(pool)
 
-		studentStore = store.NewStudentStore(pool)
-		classStore = store.NewClassStore(pool)
-		attendanceStore = store.NewAttendanceStore(pool)
-		invoiceStore = store.NewInvoiceStore(pool)
-		userStore = store.NewUserStore(pool)
-		enrollmentStore = store.NewEnrollmentStore(pool)
+	// 4. Start Background Connection, Reconnect & Schema Supervisor
+	go database.StartSupervisor(context.Background(), pool, userStore)
 
-		// Seed initial admin credentials if not present
-		if err := userStore.SeedDefaultUsers(context.Background()); err != nil {
-			log.Printf("[WARNING] Could not seed default users: %v", err)
-		} else {
-			log.Println("[INFO] Default administrative account verified.")
-		}
+	// 5. Initialize Handlers
+	authHandler := handlers.NewAuthHandler(userStore)
+	studentHandler := handlers.NewStudentHandler(studentStore)
+	classHandler := handlers.NewClassHandler(classStore)
+	enrollmentHandler := handlers.NewEnrollmentHandler(enrollmentStore)
+	attendanceHandler := handlers.NewAttendanceHandler(attendanceStore)
+	invoiceHandler := handlers.NewInvoiceHandler(invoiceStore)
 
-		// Auto-seed development mock data if in development and database is empty
-		if err := database.CheckAndSeedDevelopmentData(context.Background(), pool); err != nil {
-			log.Printf("[WARNING] Could not auto-seed development data: %v", err)
-		}
-	}
-
-	// 4. Setup chi Router & Middlewares
+	// 6. Setup chi Router & Middlewares
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
@@ -116,8 +81,6 @@ func main() {
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins: allowedOrigins,
 		AllowOriginFunc: func(r *http.Request, origin string) bool {
-			// If ALLOWED_ORIGINS is not explicitly configured, permit access from any origin
-			// (useful for local network/LAN academy deployments like 10.4.x.x or 192.168.x.x)
 			if os.Getenv("ALLOWED_ORIGINS") == "" {
 				return true
 			}
@@ -133,99 +96,44 @@ func main() {
 	// Health check endpoint
 	r.Get("/api/health", func(w http.ResponseWriter, r *http.Request) {
 		dbStatus := "connected"
-		if pool == nil || pool.Ping(r.Context()) != nil {
+		pingCtx, cancel := context.WithTimeout(r.Context(), 1*time.Second)
+		defer cancel()
+		if pool.Ping(pingCtx) != nil {
 			dbStatus = "disconnected"
 		}
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"status":"ok","app":"sasake-backend","database":"%s","time":"%s"}`+"\n", dbStatus, time.Now().Format(time.RFC3339))
 	})
 
-	// Mount Subrouters
+	// Mount Subrouters (Always active and resilient)
 	r.Route("/api/auth", func(sub chi.Router) {
-		if userStore != nil {
-			authHandler := handlers.NewAuthHandler(userStore)
-			authHandler.RegisterAuthRoutes(sub)
-		} else {
-			sub.HandleFunc("/*", func(w http.ResponseWriter, r *http.Request) {
-				http.Error(w, `{"error":"database connection unavailable"}`, http.StatusServiceUnavailable)
-			})
-		}
+		authHandler.RegisterAuthRoutes(sub)
 	})
 
 	r.Route("/api/users", func(sub chi.Router) {
-		if userStore != nil {
-			authHandler := handlers.NewAuthHandler(userStore)
-			authHandler.RegisterUserRoutes(sub)
-		} else {
-			sub.HandleFunc("/*", func(w http.ResponseWriter, r *http.Request) {
-				http.Error(w, `{"error":"database connection unavailable"}`, http.StatusServiceUnavailable)
-			})
-		}
+		authHandler.RegisterUserRoutes(sub)
 	})
 
-	var enrollmentHandler *handlers.EnrollmentHandler
-	if enrollmentStore != nil {
-		enrollmentHandler = handlers.NewEnrollmentHandler(enrollmentStore)
-	}
-
 	r.Route("/api/students", func(sub chi.Router) {
-		if studentStore != nil {
-			studentHandler := handlers.NewStudentHandler(studentStore)
-			studentHandler.RegisterRoutes(sub)
-			if enrollmentHandler != nil {
-				enrollmentHandler.RegisterStudentSubroutes(sub)
-			}
-		} else {
-			sub.HandleFunc("/*", func(w http.ResponseWriter, r *http.Request) {
-				http.Error(w, `{"error":"database connection unavailable"}`, http.StatusServiceUnavailable)
-			})
-		}
+		studentHandler.RegisterRoutes(sub)
+		enrollmentHandler.RegisterStudentSubroutes(sub)
 	})
 
 	r.Route("/api/classes", func(sub chi.Router) {
-		if classStore != nil {
-			classHandler := handlers.NewClassHandler(classStore)
-			classHandler.RegisterRoutes(sub)
-			if enrollmentHandler != nil {
-				enrollmentHandler.RegisterClassSubroutes(sub)
-			}
-		} else {
-			sub.HandleFunc("/*", func(w http.ResponseWriter, r *http.Request) {
-				http.Error(w, `{"error":"database connection unavailable"}`, http.StatusServiceUnavailable)
-			})
-		}
+		classHandler.RegisterRoutes(sub)
+		enrollmentHandler.RegisterClassSubroutes(sub)
 	})
 
 	r.Route("/api/enrollments", func(sub chi.Router) {
-		if enrollmentHandler != nil {
-			enrollmentHandler.RegisterRoutes(sub)
-		} else {
-			sub.HandleFunc("/*", func(w http.ResponseWriter, r *http.Request) {
-				http.Error(w, `{"error":"database connection unavailable"}`, http.StatusServiceUnavailable)
-			})
-		}
+		enrollmentHandler.RegisterRoutes(sub)
 	})
 
 	r.Route("/api/attendance", func(sub chi.Router) {
-		if attendanceStore != nil {
-			attendanceHandler := handlers.NewAttendanceHandler(attendanceStore)
-			attendanceHandler.RegisterRoutes(sub)
-		} else {
-			sub.HandleFunc("/*", func(w http.ResponseWriter, r *http.Request) {
-				http.Error(w, `{"error":"database connection unavailable"}`, http.StatusServiceUnavailable)
-			})
-		}
+		attendanceHandler.RegisterRoutes(sub)
 	})
 
 	r.Route("/api/invoices", func(sub chi.Router) {
-		if invoiceStore != nil {
-			invoiceHandler := handlers.NewInvoiceHandler(invoiceStore)
-			invoiceHandler.RegisterRoutes(sub)
-		} else {
-			sub.HandleFunc("/*", func(w http.ResponseWriter, r *http.Request) {
-				http.Error(w, `{"error":"database connection unavailable"}`, http.StatusServiceUnavailable)
-			})
-		}
+		invoiceHandler.RegisterRoutes(sub)
 	})
 
 	// 5. Serve Frontend Static Assets (Single-Port Unified Deployment)

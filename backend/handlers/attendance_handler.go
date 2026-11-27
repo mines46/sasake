@@ -41,7 +41,7 @@ func (h *AttendanceHandler) GetClassAttendance(w http.ResponseWriter, r *http.Re
 
 	records, err := h.store.GetByClassAndDate(r.Context(), classID, date)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to get class attendance: "+err.Error())
+		writeDBError(w, "failed to get class attendance", err)
 		return
 	}
 
@@ -90,7 +90,7 @@ func (h *AttendanceHandler) RecordBatchAttendance(w http.ResponseWriter, r *http
 	}
 
 	if err := h.store.RecordBatch(r.Context(), input); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to record attendance: "+err.Error())
+		writeDBError(w, "failed to record attendance", err)
 		return
 	}
 
@@ -113,7 +113,7 @@ func (h *AttendanceHandler) GetStudentAttendance(w http.ResponseWriter, r *http.
 
 	records, err := h.store.GetByStudent(r.Context(), studentID, startDate, endDate)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to get student attendance: "+err.Error())
+		writeDBError(w, "failed to get student attendance", err)
 		return
 	}
 
@@ -129,7 +129,7 @@ func (h *AttendanceHandler) GetDailyMetrics(w http.ResponseWriter, r *http.Reque
 
 	metrics, err := h.store.GetDailyMetrics(r.Context(), date)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to get attendance metrics: "+err.Error())
+		writeDBError(w, "failed to get attendance metrics", err)
 		return
 	}
 

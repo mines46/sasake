@@ -69,7 +69,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusForbidden, "Esta cuenta de usuario ha sido desactivada.")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "Error al autenticar usuario: "+err.Error())
+		writeDBError(w, "Error al autenticar usuario", err)
 		return
 	}
 
@@ -97,7 +97,7 @@ func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusNotFound, "User not found")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "Failed to retrieve user: "+err.Error())
+		writeDBError(w, "Failed to retrieve user", err)
 		return
 	}
 
@@ -113,7 +113,7 @@ func (h *AuthHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 
 	users, err := h.userStore.GetAll(r.Context())
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "Failed to list users: "+err.Error())
+		writeDBError(w, "Failed to list users", err)
 		return
 	}
 
@@ -168,7 +168,7 @@ func (h *AuthHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusConflict, "Ya existe un usuario con este nombre de usuario")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "Error al crear usuario: "+err.Error())
+		writeDBError(w, "Error al crear usuario", err)
 		return
 	}
 
@@ -215,7 +215,7 @@ func (h *AuthHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusConflict, "Ya existe un usuario con este nombre de usuario")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "Error al actualizar usuario: "+err.Error())
+		writeDBError(w, "Error al actualizar usuario", err)
 		return
 	}
 
@@ -240,7 +240,7 @@ func (h *AuthHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusNotFound, "User not found")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "Error al eliminar usuario: "+err.Error())
+		writeDBError(w, "Error al eliminar usuario", err)
 		return
 	}
 

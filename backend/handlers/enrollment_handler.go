@@ -46,7 +46,7 @@ func (h *EnrollmentHandler) ListEnrollments(w http.ResponseWriter, r *http.Reque
 
 	enrollments, err := h.store.GetAll(r.Context(), studentID, classID, status)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to list enrollments: "+err.Error())
+		writeDBError(w, "failed to list enrollments", err)
 		return
 	}
 
@@ -74,7 +74,7 @@ func (h *EnrollmentHandler) EnrollStudent(w http.ResponseWriter, r *http.Request
 
 	enrollment, err := h.store.Enroll(r.Context(), input)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to enroll student: "+err.Error())
+		writeDBError(w, "failed to enroll student", err)
 		return
 	}
 
@@ -93,7 +93,7 @@ func (h *EnrollmentHandler) DeleteEnrollment(w http.ResponseWriter, r *http.Requ
 			writeJSONError(w, http.StatusNotFound, "enrollment not found")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to delete enrollment: "+err.Error())
+		writeDBError(w, "failed to delete enrollment", err)
 		return
 	}
 
@@ -114,7 +114,7 @@ func (h *EnrollmentHandler) UnenrollStudent(w http.ResponseWriter, r *http.Reque
 			writeJSONError(w, http.StatusNotFound, "enrollment not found")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to unenroll student: "+err.Error())
+		writeDBError(w, "failed to unenroll student", err)
 		return
 	}
 
@@ -130,7 +130,7 @@ func (h *EnrollmentHandler) GetStudentClasses(w http.ResponseWriter, r *http.Req
 
 	enrollments, err := h.store.GetAll(r.Context(), studentID, "", "active")
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to get student enrollments: "+err.Error())
+		writeDBError(w, "failed to get student enrollments", err)
 		return
 	}
 
@@ -156,7 +156,7 @@ func (h *EnrollmentHandler) SetStudentClasses(w http.ResponseWriter, r *http.Req
 
 	enrollments, err := h.store.SetStudentClasses(r.Context(), studentID, input.ClassIDs)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to update student classes: "+err.Error())
+		writeDBError(w, "failed to update student classes", err)
 		return
 	}
 
@@ -176,7 +176,7 @@ func (h *EnrollmentHandler) GetClassStudents(w http.ResponseWriter, r *http.Requ
 
 	enrollments, err := h.store.GetAll(r.Context(), "", classID, "active")
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to get class enrollments: "+err.Error())
+		writeDBError(w, "failed to get class enrollments", err)
 		return
 	}
 
@@ -202,7 +202,7 @@ func (h *EnrollmentHandler) SetClassStudents(w http.ResponseWriter, r *http.Requ
 
 	enrollments, err := h.store.SetClassStudents(r.Context(), classID, input.StudentIDs)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to update class students: "+err.Error())
+		writeDBError(w, "failed to update class students", err)
 		return
 	}
 
