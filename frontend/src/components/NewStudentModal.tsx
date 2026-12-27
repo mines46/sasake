@@ -240,7 +240,7 @@ const StudentFormInner: React.FC<FormInnerProps> = ({
                     <div>
                       <div className="text-xs font-bold text-slate-900">{cls.name}</div>
                       <div className="text-[11px] text-slate-500">
-                        {cls.instructor_name ? `Prof. ${cls.instructor_name}` : 'Sin profesor'} • {cls.class_type === 'individual' ? 'Individual' : 'Grupal'}
+                        {cls.instructor_name ? `Prof. ${cls.instructor_name}` : 'Sin profesor'} • {cls.class_type === 'individual' ? 'Según asistencia' : 'Tarifa fija'}
                       </div>
                     </div>
                   </div>

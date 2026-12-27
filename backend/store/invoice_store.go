@@ -160,10 +160,11 @@ func (s *PostgresInvoiceStore) GetByID(ctx context.Context, id string) (*models.
 
 func (s *PostgresInvoiceStore) getItemsByInvoiceID(ctx context.Context, invoiceID string) ([]models.InvoiceItem, error) {
 	query := `
-		SELECT id, invoice_id, description, quantity, unit_price_cents, total_cents
-		FROM invoice_items
-		WHERE invoice_id = $1
-		ORDER BY id ASC
+		SELECT ii.id, ii.invoice_id, ii.class_id::text, c.class_type, ii.description, ii.quantity, ii.unit_price_cents, ii.total_cents
+		FROM invoice_items ii
+		LEFT JOIN classes c ON ii.class_id = c.id
+		WHERE ii.invoice_id = $1
+		ORDER BY ii.id ASC
 	`
 	rows, err := s.pool.Query(ctx, query, invoiceID)
 	if err != nil {
@@ -177,6 +178,8 @@ func (s *PostgresInvoiceStore) getItemsByInvoiceID(ctx context.Context, invoiceI
 		if err := rows.Scan(
 			&item.ID,
 			&item.InvoiceID,
+			&item.ClassID,
+			&item.ClassType,
 			&item.Description,
 			&item.Quantity,
 			&item.UnitPriceCents,
@@ -190,7 +193,7 @@ func (s *PostgresInvoiceStore) getItemsByInvoiceID(ctx context.Context, invoiceI
 }
 
 func (s *PostgresInvoiceStore) CalculateAttendanceBilling(ctx context.Context, input models.CalculateBillingInput) (*models.BillingCalculationResult, error) {
-	// Query attendance breakdown aggregated by class for active enrollments
+	// Query attendance breakdown aggregated by class for active enrollments (optionally scoped to a single class)
 	query := `
 		SELECT 
 			c.id AS class_id,
@@ -200,9 +203,14 @@ func (s *PostgresInvoiceStore) CalculateAttendanceBilling(ctx context.Context, i
 			c.price_cents,
 			COALESCE((
 				SELECT COUNT(*)
-				FROM generate_series($2::date, $3::date, '1 day'::interval) d
+				FROM generate_series(
+					GREATEST($2::date, COALESCE(c.start_date, $2::date)),
+					LEAST($3::date, COALESCE(c.end_date, $3::date)),
+					'1 day'::interval
+				) d
 				JOIN class_schedules cs ON cs.class_id = c.id 
 				                       AND cs.day_of_week = EXTRACT(ISODOW FROM d)
+				WHERE GREATEST($2::date, COALESCE(c.start_date, $2::date)) <= LEAST($3::date, COALESCE(c.end_date, $3::date))
 			), 0) AS scheduled_sessions_count,
 			COUNT(a.id) FILTER (WHERE a.status = 'present') AS present_count,
 			COUNT(a.id) FILTER (WHERE a.status = 'late') AS late_count,
@@ -215,11 +223,18 @@ func (s *PostgresInvoiceStore) CalculateAttendanceBilling(ctx context.Context, i
 							   AND a.date >= $2::date 
 							   AND a.date <= $3::date
 		WHERE e.student_id = $1 AND e.status = 'active'
+	`
+	args := []any{input.StudentID, input.StartDate, input.EndDate}
+	if input.ClassID != nil && strings.TrimSpace(*input.ClassID) != "" {
+		query += " AND c.id = $4"
+		args = append(args, strings.TrimSpace(*input.ClassID))
+	}
+	query += `
 		GROUP BY c.id, c.name, c.cost_per_session_cents, c.class_type, c.price_cents
 		ORDER BY c.name ASC
 	`
 
-	rows, err := s.pool.Query(ctx, query, input.StudentID, input.StartDate, input.EndDate)
+	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to calculate attendance billing: %w", err)
 	}
@@ -279,7 +294,7 @@ func (s *PostgresInvoiceStore) CalculateAttendanceBilling(ctx context.Context, i
 			b.UnexcusedCount = 0
 			b.ExcusedCount = 0
 
-			desc = fmt.Sprintf("%s (Grupal) — Cuota mensual adelantada (%d sesiones)", b.ClassName, b.BillableSessions)
+			desc = fmt.Sprintf("%s (Tarifa fija) — Cuota mensual adelantada (%d sesiones)", b.ClassName, b.BillableSessions)
 		} else {
 			// Individual class: attendance-based billing
 			attended = b.PresentCount + b.LateCount
@@ -291,7 +306,7 @@ func (s *PostgresInvoiceStore) CalculateAttendanceBilling(ctx context.Context, i
 			totalUnexcusedAbsences += b.UnexcusedCount
 			totalExcusedAbsences += b.ExcusedCount
 
-			desc = fmt.Sprintf("%s (Individual) — %d sesiones por asistencia (%d asistidas, %d falta sin justificar)", b.ClassName, b.BillableSessions, attended, b.UnexcusedCount)
+			desc = fmt.Sprintf("%s (Según asistencia) — %d sesiones por asistencia (%d asistidas, %d falta sin justificar)", b.ClassName, b.BillableSessions, attended, b.UnexcusedCount)
 		}
 
 		totalBillableSessions += b.BillableSessions
@@ -354,6 +369,7 @@ func (s *PostgresInvoiceStore) CalculateAttendanceBilling(ctx context.Context, i
 func (s *PostgresInvoiceStore) GenerateAttendanceInvoice(ctx context.Context, input models.GenerateInvoiceInput) (*models.EnrichedInvoice, error) {
 	calcResult, err := s.CalculateAttendanceBilling(ctx, models.CalculateBillingInput{
 		StudentID:     input.StudentID,
+		ClassID:       input.ClassID,
 		StartDate:     input.StartDate,
 		EndDate:       input.EndDate,
 		DiscountCents: input.DiscountCents,
@@ -370,16 +386,32 @@ func (s *PostgresInvoiceStore) GenerateAttendanceInvoice(ctx context.Context, in
 		_ = tx.Rollback(ctx)
 	}()
 
-	// 1. Generate unique sequential invoice number: REC-YYYY-XXXX
+	// 1. Generate unique sequential invoice number: YYYY-XXXX
 	year := time.Now().Year()
 	var count int
-	_ = tx.QueryRow(ctx, "SELECT COUNT(*) FROM invoices WHERE invoice_number LIKE $1", fmt.Sprintf("REC-%d-%%", year)).Scan(&count)
-	invoiceNumber := fmt.Sprintf("REC-%d-%04d", year, count+1)
+	_ = tx.QueryRow(
+		ctx,
+		"SELECT COUNT(*) FROM invoices WHERE invoice_number LIKE $1 OR invoice_number LIKE $2",
+		fmt.Sprintf("%d-%%", year),
+		fmt.Sprintf("REC-%d-%%", year),
+	).Scan(&count)
+	seq := count + 1
+	var invoiceNumber string
+	for {
+		candidate := fmt.Sprintf("%d-%04d", year, seq)
+		var exists bool
+		_ = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM invoices WHERE invoice_number = $1)", candidate).Scan(&exists)
+		if !exists {
+			invoiceNumber = candidate
+			break
+		}
+		seq++
+	}
 
 	// 2. Insert invoice
 	dueDate := input.DueDate
 	if dueDate == "" {
-		dueDate = time.Now().AddDate(0, 0, 10).Format("2006-01-02")
+		dueDate = time.Now().AddDate(0, 0, 5).Format("2006-01-02")
 	}
 
 	insertInvoiceQuery := `
@@ -416,11 +448,11 @@ func (s *PostgresInvoiceStore) GenerateAttendanceInvoice(ctx context.Context, in
 		return nil, fmt.Errorf("failed to insert invoice: %w", err)
 	}
 
-	// 3. Insert invoice line items
+	// 3. Insert invoice line items (preserving class_id)
 	insertItemQuery := `
-		INSERT INTO invoice_items (invoice_id, description, quantity, unit_price_cents, total_cents)
-		VALUES ($1, $2, $3, $4, $5)
-		RETURNING id, invoice_id, description, quantity, unit_price_cents, total_cents
+		INSERT INTO invoice_items (invoice_id, class_id, description, quantity, unit_price_cents, total_cents)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		RETURNING id, invoice_id, class_id::text, description, quantity, unit_price_cents, total_cents
 	`
 	var items []models.InvoiceItem
 	for _, it := range calcResult.InvoiceItems {
@@ -429,6 +461,7 @@ func (s *PostgresInvoiceStore) GenerateAttendanceInvoice(ctx context.Context, in
 			ctx,
 			insertItemQuery,
 			inv.ID,
+			it.ClassID,
 			it.Description,
 			it.Quantity,
 			it.UnitPriceCents,
@@ -436,6 +469,7 @@ func (s *PostgresInvoiceStore) GenerateAttendanceInvoice(ctx context.Context, in
 		).Scan(
 			&savedItem.ID,
 			&savedItem.InvoiceID,
+			&savedItem.ClassID,
 			&savedItem.Description,
 			&savedItem.Quantity,
 			&savedItem.UnitPriceCents,
@@ -493,19 +527,83 @@ func (s *PostgresInvoiceStore) Delete(ctx context.Context, id string) error {
 
 func (s *PostgresInvoiceStore) GenerateBatchAttendanceInvoices(ctx context.Context, input models.BatchGenerateInvoiceInput) ([]models.EnrichedInvoice, error) {
 	var results []models.EnrichedInvoice
+
+	// 1. Explicit class -> student targets
+	if len(input.Targets) > 0 {
+		for _, target := range input.Targets {
+			cID := strings.TrimSpace(target.ClassID)
+			sID := strings.TrimSpace(target.StudentID)
+			if cID == "" || sID == "" {
+				continue
+			}
+			inv, err := s.GenerateAttendanceInvoice(ctx, models.GenerateInvoiceInput{
+				StudentID:     sID,
+				ClassID:       &cID,
+				StartDate:     input.StartDate,
+				EndDate:       input.EndDate,
+				DueDate:       input.DueDate,
+				DiscountCents: input.DiscountCents,
+				Notes:         input.Notes,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("failed generating invoice for class %s / student %s: %w", cID, sID, err)
+			}
+			results = append(results, *inv)
+		}
+		return results, nil
+	}
+
+	// 2. Single class_id + list of student_ids
+	if input.ClassID != nil && strings.TrimSpace(*input.ClassID) != "" {
+		cID := strings.TrimSpace(*input.ClassID)
+		for _, studentID := range input.StudentIDs {
+			inv, err := s.GenerateAttendanceInvoice(ctx, models.GenerateInvoiceInput{
+				StudentID:     studentID,
+				ClassID:       &cID,
+				StartDate:     input.StartDate,
+				EndDate:       input.EndDate,
+				DueDate:       input.DueDate,
+				DiscountCents: input.DiscountCents,
+				Notes:         input.Notes,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("failed generating invoice for class %s / student %s: %w", cID, studentID, err)
+			}
+			results = append(results, *inv)
+		}
+		return results, nil
+	}
+
+	// 3. Student IDs only: generate one separate invoice per enrolled class (class -> student)
 	for _, studentID := range input.StudentIDs {
-		inv, err := s.GenerateAttendanceInvoice(ctx, models.GenerateInvoiceInput{
-			StudentID:     studentID,
-			StartDate:     input.StartDate,
-			EndDate:       input.EndDate,
-			DueDate:       input.DueDate,
-			DiscountCents: input.DiscountCents,
-			Notes:         input.Notes,
+		calc, err := s.CalculateAttendanceBilling(ctx, models.CalculateBillingInput{
+			StudentID: studentID,
+			StartDate: input.StartDate,
+			EndDate:   input.EndDate,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("failed generating invoice for student %s: %w", studentID, err)
+			return nil, fmt.Errorf("failed calculating classes for student %s: %w", studentID, err)
 		}
-		results = append(results, *inv)
+
+		for _, b := range calc.ClassesBreakdown {
+			if b.BillableSessions <= 0 || b.TotalCents <= 0 {
+				continue
+			}
+			cID := b.ClassID
+			inv, err := s.GenerateAttendanceInvoice(ctx, models.GenerateInvoiceInput{
+				StudentID:     studentID,
+				ClassID:       &cID,
+				StartDate:     input.StartDate,
+				EndDate:       input.EndDate,
+				DueDate:       input.DueDate,
+				DiscountCents: input.DiscountCents,
+				Notes:         input.Notes,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("failed generating invoice for class %s / student %s: %w", cID, studentID, err)
+			}
+			results = append(results, *inv)
+		}
 	}
 	return results, nil
 }

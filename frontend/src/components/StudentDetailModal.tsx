@@ -320,7 +320,7 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                     <option value="">-- Elige una clase --</option>
                     {availableClasses.map((cls) => (
                       <option key={cls.id} value={cls.id}>
-                        {cls.name} ({cls.class_type === 'individual' ? 'Individual' : 'Grupal'} • ${cls.cost_per_session_cents / 100}/sesión)
+                        {cls.name} ({cls.class_type === 'individual' ? 'Según asistencia' : 'Tarifa fija'} • ${cls.cost_per_session_cents / 100}/sesión)
                       </option>
                     ))}
                   </select>
@@ -347,7 +347,7 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                     <div>
                       <h4 className="text-xs sm:text-sm font-bold text-slate-900">{c.name}</h4>
                       <p className="text-[11px] text-slate-500">
-                        {c.instructor_name ? `Prof. ${c.instructor_name}` : 'Sin profesor'} • {c.class_type === 'individual' ? 'Individual' : 'Grupal'} • Tarifa: ${c.cost_per_session_cents / 100} / sesión
+                        {c.instructor_name ? `Prof. ${c.instructor_name}` : 'Sin profesor'} • {c.class_type === 'individual' ? 'Según asistencia' : 'Tarifa fija'} • Tarifa: ${c.cost_per_session_cents / 100} / sesión
                       </p>
                     </div>
                     <div className="flex items-center gap-2">

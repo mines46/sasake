@@ -31,7 +31,14 @@ func (h *ClassHandler) RegisterRoutes(r chi.Router) {
 	// Nested schedule routes
 	r.Get("/{id}/schedules", h.GetClassSchedules)
 	r.Post("/{id}/schedules", h.AddClassSchedule)
+	r.Put("/{id}/schedules", h.ReplaceClassSchedules)
+	r.Put("/{id}/schedules/{scheduleId}", h.UpdateClassSchedule)
 	r.Delete("/{id}/schedules/{scheduleId}", h.DeleteClassSchedule)
+}
+
+// RegisterScheduleRoutes mounts global schedule routes (e.g. /api/schedules)
+func (h *ClassHandler) RegisterScheduleRoutes(r chi.Router) {
+	r.Get("/", h.ListAllSchedules)
 }
 
 func (h *ClassHandler) ListClasses(w http.ResponseWriter, r *http.Request) {
@@ -226,6 +233,94 @@ func (h *ClassHandler) AddClassSchedule(w http.ResponseWriter, r *http.Request) 
 	}
 
 	writeJSON(w, http.StatusCreated, schedule)
+}
+
+func (h *ClassHandler) ListAllSchedules(w http.ResponseWriter, r *http.Request) {
+	schedules, err := h.store.GetAllSchedules(r.Context())
+	if err != nil {
+		writeDBError(w, "failed to list schedules", err)
+		return
+	}
+	if schedules == nil {
+		schedules = []models.ClassSchedule{}
+	}
+	writeJSON(w, http.StatusOK, schedules)
+}
+
+func (h *ClassHandler) UpdateClassSchedule(w http.ResponseWriter, r *http.Request) {
+	scheduleId := chi.URLParam(r, "scheduleId")
+	if scheduleId == "" {
+		writeJSONError(w, http.StatusBadRequest, "schedule id is required")
+		return
+	}
+
+	var input models.CreateScheduleInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
+		return
+	}
+
+	if input.DayOfWeek < 1 || input.DayOfWeek > 7 {
+		writeJSONError(w, http.StatusBadRequest, "day_of_week must be between 1 and 7")
+		return
+	}
+
+	input.StartTime = strings.TrimSpace(input.StartTime)
+	input.EndTime = strings.TrimSpace(input.EndTime)
+	if input.StartTime == "" || input.EndTime == "" {
+		writeJSONError(w, http.StatusBadRequest, "start_time and end_time are required")
+		return
+	}
+
+	updated, err := h.store.UpdateSchedule(r.Context(), scheduleId, input)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeJSONError(w, http.StatusNotFound, "schedule not found")
+			return
+		}
+		writeDBError(w, "failed to update schedule", err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (h *ClassHandler) ReplaceClassSchedules(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if id == "" {
+		writeJSONError(w, http.StatusBadRequest, "class id is required")
+		return
+	}
+
+	var input models.ReplaceSchedulesInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
+		return
+	}
+
+	for i := range input.Schedules {
+		if input.Schedules[i].DayOfWeek < 1 || input.Schedules[i].DayOfWeek > 7 {
+			writeJSONError(w, http.StatusBadRequest, "day_of_week must be between 1 and 7")
+			return
+		}
+		input.Schedules[i].StartTime = strings.TrimSpace(input.Schedules[i].StartTime)
+		input.Schedules[i].EndTime = strings.TrimSpace(input.Schedules[i].EndTime)
+		if input.Schedules[i].StartTime == "" || input.Schedules[i].EndTime == "" {
+			writeJSONError(w, http.StatusBadRequest, "start_time and end_time are required for each schedule slot")
+			return
+		}
+	}
+
+	saved, err := h.store.ReplaceSchedules(r.Context(), id, input.Schedules)
+	if err != nil {
+		writeDBError(w, "failed to replace class schedules", err)
+		return
+	}
+	if saved == nil {
+		saved = []models.ClassSchedule{}
+	}
+
+	writeJSON(w, http.StatusOK, saved)
 }
 
 func (h *ClassHandler) DeleteClassSchedule(w http.ResponseWriter, r *http.Request) {

@@ -26,6 +26,7 @@ export interface BillingCalculationResult {
  */
 export function calculateStudentAttendanceBilling(params: {
   studentId: string;
+  classId?: string;
   startDate: string;
   endDate: string;
   enrollments: Enrollment[];
@@ -36,6 +37,7 @@ export function calculateStudentAttendanceBilling(params: {
 }): BillingCalculationResult {
   const {
     studentId,
+    classId,
     startDate,
     endDate,
     enrollments,
@@ -45,9 +47,12 @@ export function calculateStudentAttendanceBilling(params: {
     discountCents = 0,
   } = params;
 
-  // Find all active enrolled class IDs for this student
+  // Find active enrolled class IDs for this student (optionally scoped to a single class)
   const studentEnrollments = enrollments.filter(
-    (e) => e.student_id === studentId && e.status === 'active'
+    (e) =>
+      e.student_id === studentId &&
+      e.status === 'active' &&
+      (!classId || e.class_id === classId)
   );
 
   const classesBreakdown: SessionBillingBreakdown[] = [];
@@ -71,18 +76,22 @@ export function calculateStudentAttendanceBilling(params: {
       const classSchedules = schedules.filter((s) => s.class_id === classItem.id);
 
       if (classSchedules.length > 0) {
-        // Count matching weekdays between startDate and endDate
-        const start = new Date(startDate);
-        const end = new Date(endDate);
-        const cur = new Date(start);
+        // Count matching weekdays between startDate and endDate (using local dates to avoid UTC shift)
+        const [sy, sm, sd] = startDate.split('-').map(Number);
+        const [ey, em, ed] = endDate.split('-').map(Number);
+        const cur = new Date(sy, sm - 1, sd);
+        const end = new Date(ey, em - 1, ed);
 
         const scheduledDays = new Set(classSchedules.map((s) => s.day_of_week));
 
         while (cur <= end) {
           // JS getDay(): 0 is Sunday, 1 is Monday ... 6 is Saturday
           // ISO Day: 1 is Monday ... 7 is Sunday
+          const dayStr = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`;
+          const withinStart = !classItem.start_date || dayStr >= classItem.start_date;
+          const withinEnd = !classItem.end_date || dayStr <= classItem.end_date;
           const isoDay = cur.getDay() === 0 ? 7 : cur.getDay();
-          if (scheduledDays.has(isoDay)) {
+          if (withinStart && withinEnd && scheduledDays.has(isoDay)) {
             scheduledCount++;
           }
           cur.setDate(cur.getDate() + 1);
@@ -123,7 +132,7 @@ export function calculateStudentAttendanceBilling(params: {
 
       classesBreakdown.push(breakdown);
 
-      const description = `${classItem.name} (Grupal) — Cuota mensual adelantada (${billable_sessions} sesiones)`;
+      const description = `${classItem.name} (Tarifa fija) — Cuota mensual adelantada (${billable_sessions} sesiones)`;
 
       invoiceItems.push({
         id: `item-${Date.now()}-${classItem.id.substring(0, 4)}`,
@@ -198,7 +207,7 @@ export function calculateStudentAttendanceBilling(params: {
 
       classesBreakdown.push(breakdown);
 
-      let description = `${classItem.name} (Individual) — ${billable_sessions} sesiones (${attended} asistidas`;
+      let description = `${classItem.name} (Según asistencia) — ${billable_sessions} sesiones (${attended} asistidas`;
       if (unexcused_absent_count > 0) {
         description += `, ${unexcused_absent_count} faltas no justificadas facturadas`;
       }

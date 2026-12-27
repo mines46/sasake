@@ -20,6 +20,7 @@ import type {
   EnrichedInvoice, 
   Student, 
   ClassItem,
+  Enrollment,
   EnrichedScheduleItem, 
   DashboardMetrics, 
   AttendanceStatus 
@@ -41,6 +42,7 @@ interface DashboardPageProps {
   students: Student[];
   onAddStudent: (student: Student) => void;
   classes: ClassItem[];
+  enrollments?: Enrollment[];
 }
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({
@@ -56,6 +58,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   students,
   onAddStudent,
   classes,
+  enrollments,
 }) => {
   // Live attendance metrics
   const [attendanceData, setAttendanceData] = useState<{
@@ -404,6 +407,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         onInvoiceCreated={onAddInvoice}
         classes={classes}
         students={students}
+        enrollments={enrollments}
       />
 
       {/* New Student Registration Modal */}

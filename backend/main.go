@@ -124,6 +124,10 @@ func main() {
 		enrollmentHandler.RegisterClassSubroutes(sub)
 	})
 
+	r.Route("/api/schedules", func(sub chi.Router) {
+		classHandler.RegisterScheduleRoutes(sub)
+	})
+
 	r.Route("/api/enrollments", func(sub chi.Router) {
 		enrollmentHandler.RegisterRoutes(sub)
 	})

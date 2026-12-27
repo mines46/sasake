@@ -57,12 +57,19 @@ type EnrichedInvoice struct {
 	Items         []InvoiceItem `json:"items"`
 }
 
+// ClassStudentTarget identifies a single (class -> student) invoice generation target
+type ClassStudentTarget struct {
+	ClassID   string `json:"class_id"`
+	StudentID string `json:"student_id"`
+}
+
 // CalculateBillingInput request payload to preview attendance-driven tuition
 type CalculateBillingInput struct {
-	StudentID     string `json:"student_id"`
-	StartDate     string `json:"start_date"` // YYYY-MM-DD
-	EndDate       string `json:"end_date"`   // YYYY-MM-DD
-	DiscountCents int    `json:"discount_cents"`
+	StudentID     string  `json:"student_id"`
+	ClassID       *string `json:"class_id,omitempty"` // Optional: scope calculation to a single class
+	StartDate     string  `json:"start_date"`         // YYYY-MM-DD
+	EndDate       string  `json:"end_date"`           // YYYY-MM-DD
+	DiscountCents int     `json:"discount_cents"`
 }
 
 // ClassBillingBreakdown provides detailed attendance counts for a single enrolled class
@@ -96,12 +103,13 @@ type BillingCalculationResult struct {
 	TotalCents             int                     `json:"total_cents"`
 }
 
-// GenerateInvoiceInput creates and stores an invoice in PostgreSQL
+// GenerateInvoiceInput creates and stores an invoice in PostgreSQL (scoped to class -> student when ClassID is provided)
 type GenerateInvoiceInput struct {
 	StudentID     string  `json:"student_id"`
-	StartDate     string  `json:"start_date"` // YYYY-MM-DD
-	EndDate       string  `json:"end_date"`   // YYYY-MM-DD
-	DueDate       string  `json:"due_date"`   // YYYY-MM-DD
+	ClassID       *string `json:"class_id,omitempty"` // Scope invoice to a specific class
+	StartDate     string  `json:"start_date"`         // YYYY-MM-DD
+	EndDate       string  `json:"end_date"`           // YYYY-MM-DD
+	DueDate       string  `json:"due_date"`           // YYYY-MM-DD
 	DiscountCents int     `json:"discount_cents"`
 	Notes         *string `json:"notes,omitempty"`
 }
@@ -112,13 +120,15 @@ type UpdateInvoiceStatusInput struct {
 	PaidAt *time.Time    `json:"paid_at,omitempty"`
 }
 
-// BatchGenerateInvoiceInput creates multiple invoices in a single transaction
+// BatchGenerateInvoiceInput creates multiple invoices in a batch (by class->student targets, class_id+student_ids, or student_ids)
 type BatchGenerateInvoiceInput struct {
-	StudentIDs    []string `json:"student_ids"`
-	StartDate     string   `json:"start_date"` // YYYY-MM-DD
-	EndDate       string   `json:"end_date"`   // YYYY-MM-DD
-	DueDate       string   `json:"due_date"`   // YYYY-MM-DD
-	DiscountCents int      `json:"discount_cents"`
-	Notes         *string  `json:"notes,omitempty"`
+	StudentIDs    []string             `json:"student_ids,omitempty"`
+	ClassID       *string              `json:"class_id,omitempty"`
+	Targets       []ClassStudentTarget `json:"targets,omitempty"`
+	StartDate     string               `json:"start_date"` // YYYY-MM-DD
+	EndDate       string               `json:"end_date"`   // YYYY-MM-DD
+	DueDate       string               `json:"due_date"`   // YYYY-MM-DD
+	DiscountCents int                  `json:"discount_cents"`
+	Notes         *string              `json:"notes,omitempty"`
 }
 

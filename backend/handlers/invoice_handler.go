@@ -135,8 +135,8 @@ func (h *InvoiceHandler) GenerateBatchInvoices(w http.ResponseWriter, r *http.Re
 	input.StartDate = strings.TrimSpace(input.StartDate)
 	input.EndDate = strings.TrimSpace(input.EndDate)
 
-	if len(input.StudentIDs) == 0 {
-		writeJSONError(w, http.StatusBadRequest, "student_ids array must not be empty")
+	if len(input.Targets) == 0 && len(input.StudentIDs) == 0 {
+		writeJSONError(w, http.StatusBadRequest, "targets or student_ids array must not be empty")
 		return
 	}
 	if input.StartDate == "" || input.EndDate == "" {

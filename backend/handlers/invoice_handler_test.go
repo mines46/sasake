@@ -156,9 +156,29 @@ func (m *mockInvoiceStore) GenerateAttendanceInvoice(ctx context.Context, input 
 
 func (m *mockInvoiceStore) GenerateBatchAttendanceInvoices(ctx context.Context, input models.BatchGenerateInvoiceInput) ([]models.EnrichedInvoice, error) {
 	var results []models.EnrichedInvoice
+	if len(input.Targets) > 0 {
+		for _, target := range input.Targets {
+			cID := target.ClassID
+			inv, err := m.GenerateAttendanceInvoice(ctx, models.GenerateInvoiceInput{
+				StudentID:     target.StudentID,
+				ClassID:       &cID,
+				StartDate:     input.StartDate,
+				EndDate:       input.EndDate,
+				DueDate:       input.DueDate,
+				DiscountCents: input.DiscountCents,
+				Notes:         input.Notes,
+			})
+			if err != nil {
+				return nil, err
+			}
+			results = append(results, *inv)
+		}
+		return results, nil
+	}
 	for _, studentID := range input.StudentIDs {
 		inv, err := m.GenerateAttendanceInvoice(ctx, models.GenerateInvoiceInput{
 			StudentID:     studentID,
+			ClassID:       input.ClassID,
 			StartDate:     input.StartDate,
 			EndDate:       input.EndDate,
 			DueDate:       input.DueDate,
@@ -354,6 +374,34 @@ func TestInvoiceHandler_GenerateBatchInvoices(t *testing.T) {
 
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 Bad Request for empty students, got %d", rec.Code)
+	}
+
+	// Valid batch generation using explicit class -> student targets
+	targetsReq := models.BatchGenerateInvoiceInput{
+		Targets: []models.ClassStudentTarget{
+			{ClassID: "c1", StudentID: "stu-1"},
+			{ClassID: "c2", StudentID: "stu-1"},
+		},
+		StartDate: "2026-10-01",
+		EndDate:   "2026-10-31",
+		DueDate:   "2026-11-05",
+	}
+	targetsBody, _ := json.Marshal(targetsReq)
+	req = httptest.NewRequest(http.MethodPost, "/api/invoices/generate-batch", bytes.NewReader(targetsBody))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 Created for targets batch generate, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var targetResults []models.EnrichedInvoice
+	if err := json.Unmarshal(rec.Body.Bytes(), &targetResults); err != nil {
+		t.Fatalf("failed to decode target results: %v", err)
+	}
+	if len(targetResults) != 2 {
+		t.Fatalf("expected 2 separate invoices (one per class->student target), got %d", len(targetResults))
 	}
 }
 

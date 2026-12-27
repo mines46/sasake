@@ -20,12 +20,14 @@ import type {
   AttendanceStatus 
 } from '../types';
 import { attendanceApi } from '../api/attendance';
+import { getLocalDateString } from '../utils/formatters';
 
 interface AttendanceModalProps {
   isOpen: boolean;
   onClose: () => void;
   schedule?: EnrichedScheduleItem | null;
   classItem?: ClassItem | null;
+  initialDate?: string;
   students?: Student[];
   enrollments?: Enrollment[];
   onSaveAttendance?: (records: Record<string, AttendanceStatus>, classId: string, date: string) => void;
@@ -41,6 +43,7 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({
   onClose,
   schedule,
   classItem,
+  initialDate,
   students = [],
   enrollments = [],
   onSaveAttendance,
@@ -57,11 +60,12 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({
 
   return (
     <AttendanceModalInner
-      key={`${classId}-${isOpen ? 'open' : 'closed'}`}
+      key={`${classId}-${initialDate || 'today'}-${isOpen ? 'open' : 'closed'}`}
       classId={classId}
       className={className}
       instructorName={instructorName}
       room={room}
+      initialDate={initialDate}
       allStudents={students}
       allEnrollments={enrollments}
       onClose={onClose}
@@ -75,6 +79,7 @@ interface AttendanceModalInnerProps {
   className: string;
   instructorName: string;
   room?: string;
+  initialDate?: string;
   allStudents: Student[];
   allEnrollments: Enrollment[];
   onClose: () => void;
@@ -86,12 +91,13 @@ const AttendanceModalInner: React.FC<AttendanceModalInnerProps> = ({
   className,
   instructorName,
   room,
+  initialDate,
   allStudents,
   allEnrollments,
   onClose,
   onSaveAttendance,
 }) => {
-  const [date, setDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState(() => initialDate || getLocalDateString());
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [expandedNotes, setExpandedNotes] = useState<Record<string, boolean>>({});

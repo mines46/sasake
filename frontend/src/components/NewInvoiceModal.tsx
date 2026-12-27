@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { X, Receipt } from 'lucide-react';
 import { mockStudents } from '../data/mockData';
 import type { EnrichedInvoice } from '../types';
+import { getLocalDateString } from '../utils/formatters';
 
 interface NewInvoiceModalProps {
   isOpen: boolean;
@@ -20,7 +21,7 @@ export const NewInvoiceModal: React.FC<NewInvoiceModalProps> = ({
   const [dueDate, setDueDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() + 14);
-    return d.toISOString().split('T')[0];
+    return getLocalDateString(d);
   });
 
   if (!isOpen) return null;
@@ -30,8 +31,9 @@ export const NewInvoiceModal: React.FC<NewInvoiceModalProps> = ({
     const student = mockStudents.find((s) => s.id === studentId);
     if (!student) return;
 
+    const today = new Date();
     const cents = Math.round(parseFloat(amountDollars || '0') * 100);
-    const invoiceNum = `INV-2026-${Math.floor(1000 + Math.random() * 9000)}`;
+    const invoiceNum = `INV-${today.getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
     const newInvoice: EnrichedInvoice = {
       id: `inv-${Date.now()}`,
@@ -39,14 +41,14 @@ export const NewInvoiceModal: React.FC<NewInvoiceModalProps> = ({
       student_id: student.id,
       student_name: `${student.first_name} ${student.last_name}`,
       student_email: student.email,
-      issue_date: new Date().toISOString().split('T')[0],
+      issue_date: getLocalDateString(today),
       due_date: dueDate,
       subtotal_cents: cents,
       discount_cents: 0,
       total_cents: cents,
       status: 'pending',
       notes: description,
-      created_at: new Date().toISOString(),
+      created_at: today.toISOString(),
     };
 
     onCreateInvoice(newInvoice);

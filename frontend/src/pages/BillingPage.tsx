@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import { 
   Receipt, 
   Search, 
@@ -28,8 +28,9 @@ import type {
   ClassSchedule, 
   Attendance 
 } from '../types';
-import { formatCents, formatDate } from '../utils/formatters';
+import { formatCents, formatDate, getLocalDateString } from '../utils/formatters';
 import { calculateStudentAttendanceBilling } from '../utils/billingCalculator';
+import { invoiceApi } from '../api/invoices';
 import { OfficialReceiptModal } from '../components/OfficialReceiptModal';
 import { BatchReceiptPrintModal } from '../components/BatchReceiptPrintModal';
 import { BatchMultipleWarningModal } from '../components/BatchMultipleWarningModal';
@@ -66,14 +67,32 @@ export const BillingPage: React.FC<BillingPageProps> = ({
   // Navigation Section: 'group' (Clases Grupales) | 'individual' (Clases Individuales) | 'history' (Historial & Control de Recibos)
   const [activeSection, setActiveSection] = useState<'group' | 'individual' | 'history'>('group');
 
-  // Month navigation (Default to Octubre 2026 matching system seed)
-  const [currentYear, setCurrentYear] = useState<number>(2026);
-  const [currentMonthIndex, setCurrentMonthIndex] = useState<number>(9); // 0-based: 9 = October
+  // Month navigation (defaults to current month & year)
+  const [currentYear, setCurrentYear] = useState<number>(() => new Date().getFullYear());
+  const [currentMonthIndex, setCurrentMonthIndex] = useState<number>(() => new Date().getMonth());
 
   const selectedMonthString = `${currentYear}-${String(currentMonthIndex + 1).padStart(2, '0')}`;
   const startDate = `${selectedMonthString}-01`;
   const lastDay = new Date(currentYear, currentMonthIndex + 1, 0).getDate();
   const endDate = `${selectedMonthString}-${String(lastDay).padStart(2, '0')}`;
+
+  // Matches an invoice to the currently selected billing month (even when issued on today's date)
+  const matchesSelectedMonth = useCallback(
+    (inv: EnrichedInvoice) => {
+      if (inv.notes) {
+        const monthYearPattern = new RegExp(`(${MONTH_NAMES.join('|')})\\s+(\\d{4})`, 'i');
+        const match = monthYearPattern.exec(inv.notes);
+        if (match) {
+          return (
+            match[1].toLowerCase() === MONTH_NAMES[currentMonthIndex].toLowerCase() &&
+            Number(match[2]) === currentYear
+          );
+        }
+      }
+      return inv.issue_date.startsWith(selectedMonthString);
+    },
+    [currentMonthIndex, currentYear, selectedMonthString]
+  );
 
   const handlePrevMonth = () => {
     if (currentMonthIndex === 0) {
@@ -98,9 +117,10 @@ export const BillingPage: React.FC<BillingPageProps> = ({
   const [classTypeFilter, setClassTypeFilter] = useState<'all' | 'group' | 'individual'>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Selections for batch actions
-  const [selectedGroupStudentIds, setSelectedGroupStudentIds] = useState<Set<string>>(new Set());
-  const [selectedIndividualStudentIds, setSelectedIndividualStudentIds] = useState<Set<string>>(new Set());
+  // Selections for batch actions keyed by "classId::studentId" (class -> student)
+  const makeTargetKey = (classId: string, studentId: string) => `${classId}::${studentId}`;
+  const [selectedGroupKeys, setSelectedGroupKeys] = useState<Set<string>>(new Set());
+  const [selectedIndividualKeys, setSelectedIndividualKeys] = useState<Set<string>>(new Set());
   const [selectedHistoryInvoiceIds, setSelectedHistoryInvoiceIds] = useState<Set<string>>(new Set());
 
   // Modals
@@ -169,14 +189,16 @@ export const BillingPage: React.FC<BillingPageProps> = ({
       const classSchedules = schedules.filter((s) => s.class_id === cls.id);
       let sessionCount = 0;
       if (classSchedules.length > 0) {
-        const start = new Date(startDate);
-        const end = new Date(endDate);
-        const cur = new Date(start);
+        const cur = new Date(currentYear, currentMonthIndex, 1);
+        const end = new Date(currentYear, currentMonthIndex, lastDay);
         const scheduledDays = new Set(classSchedules.map((s) => s.day_of_week));
 
         while (cur <= end) {
+          const dayStr = getLocalDateString(cur);
+          const withinStart = !cls.start_date || dayStr >= cls.start_date;
+          const withinEnd = !cls.end_date || dayStr <= cls.end_date;
           const isoDay = cur.getDay() === 0 ? 7 : cur.getDay();
-          if (scheduledDays.has(isoDay)) sessionCount++;
+          if (withinStart && withinEnd && scheduledDays.has(isoDay)) sessionCount++;
           cur.setDate(cur.getDate() + 1);
         }
       }
@@ -198,7 +220,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
           const existingInv = invoices.find(
             (inv) =>
               inv.student_id === st.id &&
-              inv.issue_date.startsWith(selectedMonthString) &&
+              matchesSelectedMonth(inv) &&
               inv.items?.some((item) => item.class_id === cls.id || item.description.includes(cls.name))
           );
 
@@ -220,31 +242,27 @@ export const BillingPage: React.FC<BillingPageProps> = ({
         enrolledStudents,
       };
     });
-  }, [groupClasses, schedules, enrollments, students, invoices, startDate, endDate, selectedMonthString]);
+  }, [groupClasses, schedules, enrollments, students, invoices, currentYear, currentMonthIndex, lastDay, matchesSelectedMonth]);
 
-  // Unique list of all group enrolled students
-  const allGroupStudents = useMemo(() => {
-    const map = new Map<string, Student>();
+  // All enrolled (class -> student) entries for Tarifa fija
+  const allGroupEntries = useMemo(() => {
+    const list: { classItem: ClassItem; student: Student; existingInvoice: EnrichedInvoice | null }[] = [];
     groupClassesData.forEach((cd) => {
       cd.enrolledStudents.forEach((es) => {
-        map.set(es.student.id, es.student);
+        list.push({
+          classItem: cd.classItem,
+          student: es.student,
+          existingInvoice: es.existingInvoice,
+        });
       });
     });
-    return Array.from(map.values());
+    return list;
   }, [groupClassesData]);
 
-  // Unique list of unbilled group students (students with no invoice yet for this month)
-  const unbilledGroupStudents = useMemo(() => {
-    const map = new Map<string, Student>();
-    groupClassesData.forEach((cd) => {
-      cd.enrolledStudents.forEach((es) => {
-        if (!es.existingInvoice) {
-          map.set(es.student.id, es.student);
-        }
-      });
-    });
-    return Array.from(map.values());
-  }, [groupClassesData]);
+  // Unbilled (class -> student) entries for Tarifa fija
+  const unbilledGroupEntries = useMemo(() => {
+    return allGroupEntries.filter((entry) => !entry.existingInvoice);
+  }, [allGroupEntries]);
 
   // Compute Individual Classes details for the selected month (Attendance driven)
   const individualClassesData = useMemo(() => {
@@ -288,7 +306,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
           const existingInv = invoices.find(
             (inv) =>
               inv.student_id === st.id &&
-              inv.issue_date.startsWith(selectedMonthString) &&
+              matchesSelectedMonth(inv) &&
               inv.items?.some((item) => item.class_id === cls.id || item.description.includes(cls.name))
           );
 
@@ -313,31 +331,51 @@ export const BillingPage: React.FC<BillingPageProps> = ({
         enrolledStudents,
       };
     });
-  }, [individualClasses, enrollments, students, attendanceHistory, invoices, startDate, endDate, selectedMonthString]);
+  }, [individualClasses, enrollments, students, attendanceHistory, invoices, startDate, endDate, matchesSelectedMonth]);
 
-  // Unique list of all individual enrolled students
-  const allIndividualStudents = useMemo(() => {
-    const map = new Map<string, Student>();
+  // All enrolled (class -> student) entries for Según asistencia
+  const allIndividualEntries = useMemo(() => {
+    const list: {
+      classItem: ClassItem;
+      student: Student;
+      billableSessions: number;
+      existingInvoice: EnrichedInvoice | null;
+    }[] = [];
     individualClassesData.forEach((cd) => {
       cd.enrolledStudents.forEach((es) => {
-        map.set(es.student.id, es.student);
+        list.push({
+          classItem: cd.classItem,
+          student: es.student,
+          billableSessions: es.billableSessions,
+          existingInvoice: es.existingInvoice,
+        });
       });
     });
-    return Array.from(map.values());
+    return list;
   }, [individualClassesData]);
 
-  // Unique list of unbilled individual students (students with no invoice yet and with billable sessions)
-  const unbilledIndividualStudents = useMemo(() => {
-    const map = new Map<string, Student>();
-    individualClassesData.forEach((cd) => {
-      cd.enrolledStudents.forEach((es) => {
-        if (!es.existingInvoice && es.billableSessions > 0) {
-          map.set(es.student.id, es.student);
-        }
-      });
-    });
-    return Array.from(map.values());
-  }, [individualClassesData]);
+  // Unbilled (class -> student) entries with billable sessions for Según asistencia
+  const unbilledIndividualEntries = useMemo(() => {
+    return allIndividualEntries.filter((entry) => !entry.existingInvoice && entry.billableSessions > 0);
+  }, [allIndividualEntries]);
+
+  const getItemClassType = (item: { class_type?: string; description?: string }): 'group' | 'individual' => {
+    if (item.class_type === 'individual') return 'individual';
+    if (item.class_type === 'group') return 'group';
+    const desc = (item.description || '').toLowerCase();
+    if (
+      desc.includes('(según asistencia)') ||
+      desc.includes('(segun asistencia)') ||
+      desc.includes('(individual)') ||
+      desc.includes('según asistencia') ||
+      desc.includes('segun asistencia') ||
+      desc.includes('individual') ||
+      desc.includes('particular')
+    ) {
+      return 'individual';
+    }
+    return 'group';
+  };
 
   // Filtered invoices for the History / Ledger view
   const filteredHistoryInvoices = useMemo(() => {
@@ -345,7 +383,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
       if (filterStatus !== 'all' && inv.status !== filterStatus) return false;
 
       if (classTypeFilter !== 'all') {
-        const hasMatchingType = inv.items?.some((item) => (item.class_type || 'group') === classTypeFilter);
+        const hasMatchingType = inv.items?.some((item) => getItemClassType(item) === classTypeFilter);
         if (!hasMatchingType) return false;
       }
 
@@ -386,21 +424,30 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     setPendingBatchToPrint(null);
   };
 
-  // Generate Invoices for Group Students (Handles specific IDs, selected IDs, or all unbilled)
-  const handleGenerateGroup = (specificStudentIds?: string[]) => {
-    let targetStudents: Student[] = [];
+  // Generate Invoices by (class -> student) for Tarifa fija
+  const handleGenerateGroup = async (specificTargets?: { classId: string; studentId: string }[]) => {
+    let targets: { classItem: ClassItem; student: Student }[] = [];
 
-    if (specificStudentIds && specificStudentIds.length > 0) {
-      targetStudents = students.filter((s) => specificStudentIds.includes(s.id));
-    } else if (selectedGroupStudentIds.size > 0) {
-      targetStudents = students.filter((s) => selectedGroupStudentIds.has(s.id));
+    if (specificTargets && specificTargets.length > 0) {
+      specificTargets.forEach(({ classId, studentId }) => {
+        const entry = allGroupEntries.find(
+          (e) => e.classItem.id === classId && e.student.id === studentId
+        );
+        if (entry) targets.push({ classItem: entry.classItem, student: entry.student });
+      });
+    } else if (selectedGroupKeys.size > 0) {
+      allGroupEntries.forEach((entry) => {
+        if (selectedGroupKeys.has(makeTargetKey(entry.classItem.id, entry.student.id))) {
+          targets.push({ classItem: entry.classItem, student: entry.student });
+        }
+      });
     } else {
-      targetStudents = unbilledGroupStudents;
+      targets = unbilledGroupEntries.map((e) => ({ classItem: e.classItem, student: e.student }));
     }
 
-    if (targetStudents.length === 0) {
-      if (allGroupStudents.length === 0) {
-        alert('No hay alumnos inscritos en clases grupales.');
+    if (targets.length === 0) {
+      if (allGroupEntries.length === 0) {
+        alert('No hay alumnos inscritos en clases de tarifa fija.');
       } else {
         alert(`Todos los alumnos inscritos ya tienen su recibo emitido para ${MONTH_NAMES[currentMonthIndex]} ${currentYear}.`);
       }
@@ -408,19 +455,25 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     }
 
     const newInvoices: EnrichedInvoice[] = [];
+    const today = new Date();
+    const issueDateStr = getLocalDateString(today);
+    const dueDateObj = new Date(today);
+    dueDateObj.setDate(dueDateObj.getDate() + 5);
+    const dueDateStr = getLocalDateString(dueDateObj);
 
-    targetStudents.forEach((st) => {
-      // Check if student already has a group invoice for this month
+    for (const { classItem, student: st } of targets) {
+      // Check if student already has an invoice for THIS specific class in this month
       const alreadyHas = invoices.some(
         (inv) =>
           inv.student_id === st.id &&
-          inv.issue_date.startsWith(selectedMonthString) &&
-          inv.items?.some((item) => (item.class_type || 'group') === 'group')
+          matchesSelectedMonth(inv) &&
+          inv.items?.some((item) => item.class_id === classItem.id || item.description.includes(classItem.name))
       );
-      if (alreadyHas && !specificStudentIds) return;
+      if (alreadyHas && !specificTargets) continue;
 
       const res = calculateStudentAttendanceBilling({
         studentId: st.id,
+        classId: classItem.id,
         startDate,
         endDate,
         enrollments,
@@ -429,40 +482,50 @@ export const BillingPage: React.FC<BillingPageProps> = ({
         schedules,
       });
 
-      if (res.totalBillableSessions <= 0) return;
-
-      const randomSeq = String(invoices.length + newInvoices.length + 1).padStart(4, '0');
-      const invoiceNumber = `${currentYear}-${randomSeq}`;
+      if (res.totalBillableSessions <= 0) continue;
 
       const groupItems = res.invoiceItems.filter((it) => (it.class_type || 'group') === 'group');
       const groupTotal = groupItems.reduce((acc, it) => acc + it.total_cents, 0);
+      if (groupTotal <= 0) continue;
 
-      if (groupTotal <= 0) return;
+      const notes = `Mensualidad ${MONTH_NAMES[currentMonthIndex]} ${currentYear} — ${classItem.name} (Tarifa fija)`;
 
-      const newInv: EnrichedInvoice = {
-        id: `00000000-0000-0000-0004-${randomSeq.padStart(12, '0')}`,
-        invoice_number: invoiceNumber,
-        student_id: st.id,
-        student_name: `${st.first_name} ${st.last_name}`,
-        student_email: st.email,
-        guardian_name: st.guardian_name,
-        guardian_phone: st.guardian_phone,
-        issue_date: startDate,
-        due_date: `${selectedMonthString}-10`,
-        subtotal_cents: groupTotal,
-        discount_cents: 0,
-        total_cents: groupTotal,
-        status: 'pending',
-        notes: `Mensualidad ${MONTH_NAMES[currentMonthIndex]} ${currentYear} (Clases Grupales)`,
-        created_at: new Date().toISOString(),
-        items: groupItems,
-      };
-
-      newInvoices.push(newInv);
-    });
+      try {
+        const created = await invoiceApi.generateAttendanceInvoice({
+          student_id: st.id,
+          class_id: classItem.id,
+          start_date: startDate,
+          end_date: endDate,
+          due_date: dueDateStr,
+          notes,
+        });
+        newInvoices.push(created);
+      } catch {
+        const randomSeq = String(invoices.length + newInvoices.length + 1).padStart(4, '0');
+        const invoiceNumber = `${today.getFullYear()}-${randomSeq}`;
+        newInvoices.push({
+          id: `00000000-0000-0000-0004-${randomSeq.padStart(12, '0')}`,
+          invoice_number: invoiceNumber,
+          student_id: st.id,
+          student_name: `${st.first_name} ${st.last_name}`,
+          student_email: st.email,
+          guardian_name: st.guardian_name,
+          guardian_phone: st.guardian_phone,
+          issue_date: issueDateStr,
+          due_date: dueDateStr,
+          subtotal_cents: groupTotal,
+          discount_cents: 0,
+          total_cents: groupTotal,
+          status: 'pending',
+          notes,
+          created_at: today.toISOString(),
+          items: groupItems,
+        });
+      }
+    }
 
     if (newInvoices.length === 0) {
-      alert('Los alumnos seleccionados ya tienen sus recibos emitidos en este mes.');
+      alert('Las clases/alumnos seleccionados ya tienen sus recibos emitidos en este mes.');
       return;
     }
 
@@ -472,25 +535,34 @@ export const BillingPage: React.FC<BillingPageProps> = ({
       newInvoices.forEach(onAddInvoice);
     }
 
-    setSelectedGroupStudentIds(new Set());
-    showSuccessNotification(`¡${newInvoices.length} recibos grupales generados con éxito para ${MONTH_NAMES[currentMonthIndex]}!`);
+    setSelectedGroupKeys(new Set());
+    showSuccessNotification(`¡${newInvoices.length} recibos de tarifa fija generados con éxito para ${MONTH_NAMES[currentMonthIndex]}!`);
   };
 
-  // Generate Invoices for Individual Students (Handles specific IDs, selected IDs, or all unbilled)
-  const handleGenerateIndividual = (specificStudentIds?: string[]) => {
-    let targetStudents: Student[] = [];
+  // Generate Invoices by (class -> student) for Según asistencia
+  const handleGenerateIndividual = async (specificTargets?: { classId: string; studentId: string }[]) => {
+    let targets: { classItem: ClassItem; student: Student }[] = [];
 
-    if (specificStudentIds && specificStudentIds.length > 0) {
-      targetStudents = students.filter((s) => specificStudentIds.includes(s.id));
-    } else if (selectedIndividualStudentIds.size > 0) {
-      targetStudents = students.filter((s) => selectedIndividualStudentIds.has(s.id));
+    if (specificTargets && specificTargets.length > 0) {
+      specificTargets.forEach(({ classId, studentId }) => {
+        const entry = allIndividualEntries.find(
+          (e) => e.classItem.id === classId && e.student.id === studentId
+        );
+        if (entry) targets.push({ classItem: entry.classItem, student: entry.student });
+      });
+    } else if (selectedIndividualKeys.size > 0) {
+      allIndividualEntries.forEach((entry) => {
+        if (selectedIndividualKeys.has(makeTargetKey(entry.classItem.id, entry.student.id))) {
+          targets.push({ classItem: entry.classItem, student: entry.student });
+        }
+      });
     } else {
-      targetStudents = unbilledIndividualStudents;
+      targets = unbilledIndividualEntries.map((e) => ({ classItem: e.classItem, student: e.student }));
     }
 
-    if (targetStudents.length === 0) {
-      if (allIndividualStudents.length === 0) {
-        alert('No hay alumnos inscritos en clases particulares individuales.');
+    if (targets.length === 0) {
+      if (allIndividualEntries.length === 0) {
+        alert('No hay alumnos inscritos en clases según asistencia.');
       } else {
         alert(`Todos los alumnos con asistencia registrada ya tienen su recibo generado para ${MONTH_NAMES[currentMonthIndex]} ${currentYear}.`);
       }
@@ -498,18 +570,24 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     }
 
     const newInvoices: EnrichedInvoice[] = [];
+    const today = new Date();
+    const issueDateStr = getLocalDateString(today);
+    const dueDateObj = new Date(today);
+    dueDateObj.setDate(dueDateObj.getDate() + 5);
+    const dueDateStr = getLocalDateString(dueDateObj);
 
-    targetStudents.forEach((st) => {
+    for (const { classItem, student: st } of targets) {
       const alreadyHas = invoices.some(
         (inv) =>
           inv.student_id === st.id &&
-          inv.issue_date.startsWith(selectedMonthString) &&
-          inv.items?.some((item) => item.class_type === 'individual')
+          matchesSelectedMonth(inv) &&
+          inv.items?.some((item) => item.class_id === classItem.id || item.description.includes(classItem.name))
       );
-      if (alreadyHas && !specificStudentIds) return;
+      if (alreadyHas && !specificTargets) continue;
 
       const res = calculateStudentAttendanceBilling({
         studentId: st.id,
+        classId: classItem.id,
         startDate,
         endDate,
         enrollments,
@@ -520,36 +598,46 @@ export const BillingPage: React.FC<BillingPageProps> = ({
 
       const individualItems = res.invoiceItems.filter((it) => it.class_type === 'individual');
       const individualTotal = individualItems.reduce((acc, it) => acc + it.total_cents, 0);
+      if (individualTotal <= 0) continue;
 
-      if (individualTotal <= 0) return;
+      const notes = `Liquidación por Asistencia ${MONTH_NAMES[currentMonthIndex]} ${currentYear} — ${classItem.name} (Según asistencia)`;
 
-      const randomSeq = String(invoices.length + newInvoices.length + 1).padStart(4, '0');
-      const invoiceNumber = `${currentYear}-${randomSeq}`;
-
-      const newInv: EnrichedInvoice = {
-        id: `00000000-0000-0000-0004-${randomSeq.padStart(12, '0')}`,
-        invoice_number: invoiceNumber,
-        student_id: st.id,
-        student_name: `${st.first_name} ${st.last_name}`,
-        student_email: st.email,
-        guardian_name: st.guardian_name,
-        guardian_phone: st.guardian_phone,
-        issue_date: startDate,
-        due_date: `${selectedMonthString}-10`,
-        subtotal_cents: individualTotal,
-        discount_cents: 0,
-        total_cents: individualTotal,
-        status: 'pending',
-        notes: `Liquidación por Asistencia ${MONTH_NAMES[currentMonthIndex]} ${currentYear} (Clases Individuales)`,
-        created_at: new Date().toISOString(),
-        items: individualItems,
-      };
-
-      newInvoices.push(newInv);
-    });
+      try {
+        const created = await invoiceApi.generateAttendanceInvoice({
+          student_id: st.id,
+          class_id: classItem.id,
+          start_date: startDate,
+          end_date: endDate,
+          due_date: dueDateStr,
+          notes,
+        });
+        newInvoices.push(created);
+      } catch {
+        const randomSeq = String(invoices.length + newInvoices.length + 1).padStart(4, '0');
+        const invoiceNumber = `${today.getFullYear()}-${randomSeq}`;
+        newInvoices.push({
+          id: `00000000-0000-0000-0004-${randomSeq.padStart(12, '0')}`,
+          invoice_number: invoiceNumber,
+          student_id: st.id,
+          student_name: `${st.first_name} ${st.last_name}`,
+          student_email: st.email,
+          guardian_name: st.guardian_name,
+          guardian_phone: st.guardian_phone,
+          issue_date: issueDateStr,
+          due_date: dueDateStr,
+          subtotal_cents: individualTotal,
+          discount_cents: 0,
+          total_cents: individualTotal,
+          status: 'pending',
+          notes,
+          created_at: today.toISOString(),
+          items: individualItems,
+        });
+      }
+    }
 
     if (newInvoices.length === 0) {
-      alert('No se encontraron sesiones asistidas o no justificadas pendientes de facturar para estos alumnos.');
+      alert('No se encontraron sesiones asistidas o no justificadas pendientes de facturar para las clases/alumnos seleccionados.');
       return;
     }
 
@@ -559,46 +647,60 @@ export const BillingPage: React.FC<BillingPageProps> = ({
       newInvoices.forEach(onAddInvoice);
     }
 
-    setSelectedIndividualStudentIds(new Set());
-    showSuccessNotification(`¡${newInvoices.length} recibos individuales generados con éxito por asistencia!`);
+    setSelectedIndividualKeys(new Set());
+    showSuccessNotification(`¡${newInvoices.length} recibos según asistencia generados con éxito!`);
   };
 
-  // Print Group Invoices (Selected or All for this month)
+  // Print Group Invoices (Selected class->student targets or All for this month)
   const handlePrintGroupInvoices = () => {
     let targetInvoices: EnrichedInvoice[] = [];
-    if (selectedGroupStudentIds.size > 0) {
-      targetInvoices = invoices.filter(
-        (i) => selectedGroupStudentIds.has(i.student_id) && i.issue_date.startsWith(selectedMonthString)
-      );
+    if (selectedGroupKeys.size > 0) {
+      const invoiceMap = new Map<string, EnrichedInvoice>();
+      allGroupEntries.forEach((entry) => {
+        if (
+          entry.existingInvoice &&
+          selectedGroupKeys.has(makeTargetKey(entry.classItem.id, entry.student.id))
+        ) {
+          invoiceMap.set(entry.existingInvoice.id, entry.existingInvoice);
+        }
+      });
+      targetInvoices = Array.from(invoiceMap.values());
     } else {
       targetInvoices = invoices.filter(
-        (i) => i.issue_date.startsWith(selectedMonthString) && i.items?.some((item) => (item.class_type || 'group') === 'group')
+        (i) => matchesSelectedMonth(i) && i.items?.some((item) => getItemClassType(item) === 'group')
       );
     }
 
     if (targetInvoices.length === 0) {
-      alert('No hay recibos grupales generados para imprimir en este mes. Primero genera los recibos con el botón "Generar".');
+      alert('No hay recibos de tarifa fija generados para imprimir en este mes. Primero genera los recibos con el botón "Generar".');
       return;
     }
 
     handleTriggerBatchPrint(targetInvoices);
   };
 
-  // Print Individual Invoices (Selected or All for this month)
+  // Print Individual Invoices (Selected class->student targets or All for this month)
   const handlePrintIndividualInvoices = () => {
     let targetInvoices: EnrichedInvoice[] = [];
-    if (selectedIndividualStudentIds.size > 0) {
-      targetInvoices = invoices.filter(
-        (i) => selectedIndividualStudentIds.has(i.student_id) && i.issue_date.startsWith(selectedMonthString)
-      );
+    if (selectedIndividualKeys.size > 0) {
+      const invoiceMap = new Map<string, EnrichedInvoice>();
+      allIndividualEntries.forEach((entry) => {
+        if (
+          entry.existingInvoice &&
+          selectedIndividualKeys.has(makeTargetKey(entry.classItem.id, entry.student.id))
+        ) {
+          invoiceMap.set(entry.existingInvoice.id, entry.existingInvoice);
+        }
+      });
+      targetInvoices = Array.from(invoiceMap.values());
     } else {
       targetInvoices = invoices.filter(
-        (i) => i.issue_date.startsWith(selectedMonthString) && i.items?.some((item) => item.class_type === 'individual')
+        (i) => matchesSelectedMonth(i) && i.items?.some((item) => getItemClassType(item) === 'individual')
       );
     }
 
     if (targetInvoices.length === 0) {
-      alert('No hay recibos individuales generados para imprimir en este mes. Primero genera los recibos con el botón "Generar".');
+      alert('No hay recibos según asistencia generados para imprimir en este mes. Primero genera los recibos con el botón "Generar".');
       return;
     }
 
@@ -636,7 +738,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
             </span>
           </div>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Gestión independiente para clases grupales (adelantadas) y clases individuales (por asistencia).
+            Gestión independiente para clases de tarifa fija y clases según asistencia.
           </p>
         </div>
 
@@ -757,7 +859,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
           }`}
         >
           <Users className="w-4 h-4" />
-          <span>Clases Grupales (Adelantadas)</span>
+          <span>Tarifa Fija</span>
           <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
             activeSection === 'group' ? 'bg-indigo-500 text-white' : 'bg-slate-200 text-slate-700'
           }`}>
@@ -774,7 +876,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
           }`}
         >
           <UserIcon className="w-4 h-4" />
-          <span>Clases Individuales (Por Asistencia)</span>
+          <span>Según Asistencia</span>
           <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
             activeSection === 'individual' ? 'bg-purple-500 text-white' : 'bg-slate-200 text-slate-700'
           }`}>
@@ -811,33 +913,33 @@ export const BillingPage: React.FC<BillingPageProps> = ({
               <Info className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
               <div className="text-xs text-slate-700 leading-relaxed">
                 <strong className="text-indigo-950 font-bold block text-sm mb-0.5">
-                  Protocolo de Facturación Adelantada para Clases Grupales:
+                  Protocolo de Facturación para Clases de Tarifa Fija:
                 </strong>
                 <span>
-                  Las clases grupales se facturan por adelantado a comienzos de mes. El sistema calcula automáticamente el número total de sesiones programadas en <strong>{MONTH_NAMES[currentMonthIndex]} {currentYear}</strong> según el horario semanal del aula.
+                  Las clases de tarifa fija se facturan por adelantado a comienzos de mes. El sistema calcula automáticamente el número total de sesiones programadas en <strong>{MONTH_NAMES[currentMonthIndex]} {currentYear}</strong> según el horario semanal del aula.
                 </span>
 
                 {/* Status Indicator Pill */}
                 <div className="flex flex-wrap items-center gap-2 mt-2.5">
                   <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border shadow-2xs ${
-                    unbilledGroupStudents.length > 0
+                    unbilledGroupEntries.length > 0
                       ? 'bg-amber-50 text-amber-900 border-amber-300'
                       : 'bg-emerald-50 text-emerald-900 border-emerald-300'
                   }`}>
-                    {unbilledGroupStudents.length > 0 ? (
+                    {unbilledGroupEntries.length > 0 ? (
                       <>
                         <Clock className="w-3.5 h-3.5 text-amber-600" />
-                        <span><strong>{unbilledGroupStudents.length}</strong> alumno(s) pendiente(s) de emitir recibo</span>
+                        <span><strong>{unbilledGroupEntries.length}</strong> recibo(s) pendiente(s) de emitir</span>
                       </>
                     ) : (
                       <>
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Todos los alumnos grupales tienen recibo emitido ({allGroupStudents.length})</span>
+                        <span>Todas las matrículas de tarifa fija tienen recibo emitido ({allGroupEntries.length})</span>
                       </>
                     )}
                   </span>
                   <span className="text-xs text-slate-500 font-medium">
-                    Total: {allGroupStudents.length} alumnos inscritos en cursos grupales
+                    Total: {allGroupEntries.length} matrículas activas en cursos de tarifa fija
                   </span>
                 </div>
               </div>
@@ -847,37 +949,37 @@ export const BillingPage: React.FC<BillingPageProps> = ({
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0 self-start lg:self-auto">
               {/* Quick Select Helpers */}
               <div className="flex items-center gap-1.5 text-xs">
-                {selectedGroupStudentIds.size > 0 ? (
+                {selectedGroupKeys.size > 0 ? (
                   <button
-                    onClick={() => setSelectedGroupStudentIds(new Set())}
+                    onClick={() => setSelectedGroupKeys(new Set())}
                     className="px-3 py-2 bg-white hover:bg-slate-100 text-slate-700 font-semibold rounded-xl border border-slate-200 cursor-pointer shadow-2xs transition-colors"
                   >
-                    Deseleccionar ({selectedGroupStudentIds.size})
+                    Deseleccionar ({selectedGroupKeys.size})
                   </button>
                 ) : (
                   <>
                     <button
                       onClick={() => {
                         const set = new Set<string>();
-                        allGroupStudents.forEach((s) => set.add(s.id));
-                        setSelectedGroupStudentIds(set);
+                        allGroupEntries.forEach((e) => set.add(makeTargetKey(e.classItem.id, e.student.id)));
+                        setSelectedGroupKeys(set);
                       }}
                       className="px-3 py-2 bg-white hover:bg-slate-100 text-slate-700 font-semibold rounded-xl border border-slate-200 cursor-pointer shadow-2xs transition-colors"
-                      title="Seleccionar todos los alumnos"
+                      title="Seleccionar todas las matrículas (clase → alumno)"
                     >
-                      Seleccionar Todos ({allGroupStudents.length})
+                      Seleccionar Todos ({allGroupEntries.length})
                     </button>
-                    {unbilledGroupStudents.length > 0 && unbilledGroupStudents.length < allGroupStudents.length && (
+                    {unbilledGroupEntries.length > 0 && unbilledGroupEntries.length < allGroupEntries.length && (
                       <button
                         onClick={() => {
                           const set = new Set<string>();
-                          unbilledGroupStudents.forEach((s) => set.add(s.id));
-                          setSelectedGroupStudentIds(set);
+                          unbilledGroupEntries.forEach((e) => set.add(makeTargetKey(e.classItem.id, e.student.id)));
+                          setSelectedGroupKeys(set);
                         }}
                         className="px-3 py-2 bg-amber-100/80 hover:bg-amber-200/80 text-amber-900 font-bold rounded-xl border border-amber-300 cursor-pointer shadow-2xs transition-colors"
-                        title="Seleccionar solo los alumnos que aún no tienen recibo emitido"
+                        title="Seleccionar solo las matrículas que aún no tienen recibo emitido"
                       >
-                        Solo pendientes ({unbilledGroupStudents.length})
+                        Solo pendientes ({unbilledGroupEntries.length})
                       </button>
                     )}
                   </>
@@ -888,15 +990,15 @@ export const BillingPage: React.FC<BillingPageProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => handleGenerateGroup()}
-                  disabled={unbilledGroupStudents.length === 0 && selectedGroupStudentIds.size === 0}
+                  disabled={unbilledGroupEntries.length === 0 && selectedGroupKeys.size === 0}
                   className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-bold rounded-xl shadow-md shadow-indigo-600/20 transition-all flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Zap className="w-4 h-4" />
                   <span>
-                    {selectedGroupStudentIds.size > 0
-                      ? `Generar Recibos Seleccionados (${selectedGroupStudentIds.size})`
-                      : unbilledGroupStudents.length > 0
-                      ? `Generar Todos los Pendientes (${unbilledGroupStudents.length})`
+                    {selectedGroupKeys.size > 0
+                      ? `Generar Recibos Seleccionados (${selectedGroupKeys.size})`
+                      : unbilledGroupEntries.length > 0
+                      ? `Generar Todos los Pendientes (${unbilledGroupEntries.length})`
                       : '✓ Recibos Generados'}
                   </span>
                 </button>
@@ -908,8 +1010,8 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                 >
                   <Printer className="w-4 h-4 text-indigo-600" />
                   <span>
-                    {selectedGroupStudentIds.size > 0
-                      ? `Imprimir (${selectedGroupStudentIds.size})`
+                    {selectedGroupKeys.size > 0
+                      ? `Imprimir (${selectedGroupKeys.size})`
                       : 'Imprimir Lote A4'}
                   </span>
                 </button>
@@ -920,15 +1022,17 @@ export const BillingPage: React.FC<BillingPageProps> = ({
           {/* Group Classes Cards Grid */}
           <div className="space-y-4">
             {groupClassesData.map(({ classItem, sessionCount, monthlyFee, enrolledStudents }) => {
-              const allStudentsSelected = enrolledStudents.length > 0 && enrolledStudents.every((e) => selectedGroupStudentIds.has(e.student.id));
+              const allStudentsSelected =
+                enrolledStudents.length > 0 &&
+                enrolledStudents.every((e) => selectedGroupKeys.has(makeTargetKey(classItem.id, e.student.id)));
 
               const toggleClassStudents = () => {
-                setSelectedGroupStudentIds((prev) => {
+                setSelectedGroupKeys((prev) => {
                   const next = new Set(prev);
                   if (allStudentsSelected) {
-                    enrolledStudents.forEach((e) => next.delete(e.student.id));
+                    enrolledStudents.forEach((e) => next.delete(makeTargetKey(classItem.id, e.student.id)));
                   } else {
-                    enrolledStudents.forEach((e) => next.add(e.student.id));
+                    enrolledStudents.forEach((e) => next.add(makeTargetKey(classItem.id, e.student.id)));
                   }
                   return next;
                 });
@@ -957,7 +1061,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                             {classItem.name}
                           </h3>
                           <span className="text-[11px] font-semibold px-2 py-0.5 bg-indigo-50 text-indigo-700 rounded-full border border-indigo-200">
-                            Grupal
+                            Tarifa fija
                           </span>
                         </div>
                         <p className="text-xs text-slate-500 mt-0.5">
@@ -994,23 +1098,24 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                         {enrolledStudents.length === 0 ? (
                           <tr>
                             <td colSpan={7} className="py-4 text-center text-slate-400">
-                              No hay alumnos inscritos en este curso grupal.
+                              No hay alumnos inscritos en este curso de tarifa fija.
                             </td>
                           </tr>
                         ) : (
                           enrolledStudents.map(({ student, existingInvoice, sessionCount: sc, monthlyFee: fee }) => {
-                            const isChecked = selectedGroupStudentIds.has(student.id);
+                            const targetKey = makeTargetKey(classItem.id, student.id);
+                            const isChecked = selectedGroupKeys.has(targetKey);
 
                             return (
-                              <tr key={student.id} className={`hover:bg-slate-50/80 transition-colors ${isChecked ? 'bg-indigo-50/30' : ''}`}>
+                              <tr key={targetKey} className={`hover:bg-slate-50/80 transition-colors ${isChecked ? 'bg-indigo-50/30' : ''}`}>
                                 <td className="py-2.5 px-3 text-center">
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      setSelectedGroupStudentIds((prev) => {
+                                      setSelectedGroupKeys((prev) => {
                                         const next = new Set(prev);
-                                        if (next.has(student.id)) next.delete(student.id);
-                                        else next.add(student.id);
+                                        if (next.has(targetKey)) next.delete(targetKey);
+                                        else next.add(targetKey);
                                         return next;
                                       });
                                     }}
@@ -1094,7 +1199,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                                     </div>
                                   ) : (
                                     <button
-                                      onClick={() => handleGenerateGroup([student.id])}
+                                      onClick={() => handleGenerateGroup([{ classId: classItem.id, studentId: student.id }])}
                                       className="px-3 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold transition-colors cursor-pointer flex items-center gap-1 ml-auto shadow-2xs"
                                     >
                                       <Zap className="w-3 h-3" />
@@ -1127,34 +1232,34 @@ export const BillingPage: React.FC<BillingPageProps> = ({
               <Info className="w-5 h-5 text-purple-600 shrink-0 mt-0.5" />
               <div className="text-xs text-slate-700 leading-relaxed">
                 <strong className="text-purple-950 font-bold block text-sm mb-0.5">
-                  Reglamento de Facturación por Asistencia (Clases Particulares):
+                  Reglamento de Facturación Según Asistencia:
                 </strong>
                 <span>
-                  Las clases individuales se liquidan según el parte de asistencia en <strong>{MONTH_NAMES[currentMonthIndex]} {currentYear}</strong>. 
+                  Las clases según asistencia se liquidan según el parte de asistencia en <strong>{MONTH_NAMES[currentMonthIndex]} {currentYear}</strong>. 
                   <span className="text-purple-900 font-semibold"> Las inasistencias sin avisar (faltas no justificadas) cuentan como asistidas y son facturadas</span>, mientras que las ausencias justificadas con volante médico quedan exentas de cobro.
                 </span>
 
                 {/* Status Indicator Pill */}
                 <div className="flex flex-wrap items-center gap-2 mt-2.5">
                   <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border shadow-2xs ${
-                    unbilledIndividualStudents.length > 0
+                    unbilledIndividualEntries.length > 0
                       ? 'bg-amber-50 text-amber-900 border-amber-300'
                       : 'bg-emerald-50 text-emerald-900 border-emerald-300'
                   }`}>
-                    {unbilledIndividualStudents.length > 0 ? (
+                    {unbilledIndividualEntries.length > 0 ? (
                       <>
                         <Clock className="w-3.5 h-3.5 text-amber-600" />
-                        <span><strong>{unbilledIndividualStudents.length}</strong> alumno(s) particular(es) pendiente(s) de emitir recibo</span>
+                        <span><strong>{unbilledIndividualEntries.length}</strong> recibo(s) pendiente(s) de emitir</span>
                       </>
                     ) : (
                       <>
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Todos los alumnos particulares tienen recibo emitido ({allIndividualStudents.length})</span>
+                        <span>Todas las matrículas según asistencia tienen recibo emitido ({allIndividualEntries.length})</span>
                       </>
                     )}
                   </span>
                   <span className="text-xs text-slate-500 font-medium">
-                    Total: {allIndividualStudents.length} alumnos inscritos en clases particulares
+                    Total: {allIndividualEntries.length} matrículas activas en clases según asistencia
                   </span>
                 </div>
               </div>
@@ -1164,35 +1269,35 @@ export const BillingPage: React.FC<BillingPageProps> = ({
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0 self-start lg:self-auto">
               {/* Quick Select Helpers */}
               <div className="flex items-center gap-1.5 text-xs">
-                {selectedIndividualStudentIds.size > 0 ? (
+                {selectedIndividualKeys.size > 0 ? (
                   <button
-                    onClick={() => setSelectedIndividualStudentIds(new Set())}
+                    onClick={() => setSelectedIndividualKeys(new Set())}
                     className="px-3 py-2 bg-white hover:bg-slate-100 text-slate-700 font-semibold rounded-xl border border-slate-200 cursor-pointer shadow-2xs transition-colors"
                   >
-                    Deseleccionar ({selectedIndividualStudentIds.size})
+                    Deseleccionar ({selectedIndividualKeys.size})
                   </button>
                 ) : (
                   <>
                     <button
                       onClick={() => {
                         const set = new Set<string>();
-                        allIndividualStudents.forEach((s) => set.add(s.id));
-                        setSelectedIndividualStudentIds(set);
+                        allIndividualEntries.forEach((e) => set.add(makeTargetKey(e.classItem.id, e.student.id)));
+                        setSelectedIndividualKeys(set);
                       }}
                       className="px-3 py-2 bg-white hover:bg-slate-100 text-slate-700 font-semibold rounded-xl border border-slate-200 cursor-pointer shadow-2xs transition-colors"
                     >
-                      Seleccionar Todos ({allIndividualStudents.length})
+                      Seleccionar Todos ({allIndividualEntries.length})
                     </button>
-                    {unbilledIndividualStudents.length > 0 && unbilledIndividualStudents.length < allIndividualStudents.length && (
+                    {unbilledIndividualEntries.length > 0 && unbilledIndividualEntries.length < allIndividualEntries.length && (
                       <button
                         onClick={() => {
                           const set = new Set<string>();
-                          unbilledIndividualStudents.forEach((s) => set.add(s.id));
-                          setSelectedIndividualStudentIds(set);
+                          unbilledIndividualEntries.forEach((e) => set.add(makeTargetKey(e.classItem.id, e.student.id)));
+                          setSelectedIndividualKeys(set);
                         }}
                         className="px-3 py-2 bg-amber-100/80 hover:bg-amber-200/80 text-amber-900 font-bold rounded-xl border border-amber-300 cursor-pointer shadow-2xs transition-colors"
                       >
-                        Solo pendientes ({unbilledIndividualStudents.length})
+                        Solo pendientes ({unbilledIndividualEntries.length})
                       </button>
                     )}
                   </>
@@ -1203,15 +1308,15 @@ export const BillingPage: React.FC<BillingPageProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => handleGenerateIndividual()}
-                  disabled={unbilledIndividualStudents.length === 0 && selectedIndividualStudentIds.size === 0}
+                  disabled={unbilledIndividualEntries.length === 0 && selectedIndividualKeys.size === 0}
                   className="px-4 py-2.5 bg-purple-600 hover:bg-purple-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-bold rounded-xl shadow-md shadow-purple-600/20 transition-all flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Zap className="w-4 h-4" />
                   <span>
-                    {selectedIndividualStudentIds.size > 0
-                      ? `Generar Recibos Seleccionados (${selectedIndividualStudentIds.size})`
-                      : unbilledIndividualStudents.length > 0
-                      ? `Generar Todos los Pendientes (${unbilledIndividualStudents.length})`
+                    {selectedIndividualKeys.size > 0
+                      ? `Generar Recibos Seleccionados (${selectedIndividualKeys.size})`
+                      : unbilledIndividualEntries.length > 0
+                      ? `Generar Todos los Pendientes (${unbilledIndividualEntries.length})`
                       : '✓ Recibos Generados'}
                   </span>
                 </button>
@@ -1223,8 +1328,8 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                 >
                   <Printer className="w-4 h-4 text-purple-600" />
                   <span>
-                    {selectedIndividualStudentIds.size > 0
-                      ? `Imprimir (${selectedIndividualStudentIds.size})`
+                    {selectedIndividualKeys.size > 0
+                      ? `Imprimir (${selectedIndividualKeys.size})`
                       : 'Imprimir Lote A4'}
                   </span>
                 </button>
@@ -1235,15 +1340,17 @@ export const BillingPage: React.FC<BillingPageProps> = ({
           {/* Individual Classes Table */}
           <div className="space-y-4">
             {individualClassesData.map(({ classItem, enrolledStudents }) => {
-              const allStudentsSelected = enrolledStudents.length > 0 && enrolledStudents.every((e) => selectedIndividualStudentIds.has(e.student.id));
+              const allStudentsSelected =
+                enrolledStudents.length > 0 &&
+                enrolledStudents.every((e) => selectedIndividualKeys.has(makeTargetKey(classItem.id, e.student.id)));
 
               const toggleClassStudents = () => {
-                setSelectedIndividualStudentIds((prev) => {
+                setSelectedIndividualKeys((prev) => {
                   const next = new Set(prev);
                   if (allStudentsSelected) {
-                    enrolledStudents.forEach((e) => next.delete(e.student.id));
+                    enrolledStudents.forEach((e) => next.delete(makeTargetKey(classItem.id, e.student.id)));
                   } else {
-                    enrolledStudents.forEach((e) => next.add(e.student.id));
+                    enrolledStudents.forEach((e) => next.add(makeTargetKey(classItem.id, e.student.id)));
                   }
                   return next;
                 });
@@ -1271,7 +1378,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                             {classItem.name}
                           </h3>
                           <span className="text-[11px] font-semibold px-2 py-0.5 bg-purple-50 text-purple-700 rounded-full border border-purple-200">
-                            Individual / Particular
+                            Según asistencia
                           </span>
                         </div>
                         <p className="text-xs text-slate-500 mt-0.5">
@@ -1305,7 +1412,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                         {enrolledStudents.length === 0 ? (
                           <tr>
                             <td colSpan={9} className="py-4 text-center text-slate-400">
-                              No hay alumnos inscritos en esta clase individual.
+                              No hay alumnos inscritos en esta clase según asistencia.
                             </td>
                           </tr>
                         ) : (
@@ -1318,18 +1425,19 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                             calculatedFee, 
                             existingInvoice 
                           }) => {
-                            const isChecked = selectedIndividualStudentIds.has(student.id);
+                            const targetKey = makeTargetKey(classItem.id, student.id);
+                            const isChecked = selectedIndividualKeys.has(targetKey);
 
                             return (
-                              <tr key={student.id} className={`hover:bg-slate-50/80 transition-colors ${isChecked ? 'bg-purple-50/30' : ''}`}>
+                              <tr key={targetKey} className={`hover:bg-slate-50/80 transition-colors ${isChecked ? 'bg-purple-50/30' : ''}`}>
                                 <td className="py-2.5 px-3 text-center">
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      setSelectedIndividualStudentIds((prev) => {
+                                      setSelectedIndividualKeys((prev) => {
                                         const next = new Set(prev);
-                                        if (next.has(student.id)) next.delete(student.id);
-                                        else next.add(student.id);
+                                        if (next.has(targetKey)) next.delete(targetKey);
+                                        else next.add(targetKey);
                                         return next;
                                       });
                                     }}
@@ -1434,7 +1542,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                                   ) : (
                                     <button
                                       disabled={billableSessions === 0}
-                                      onClick={() => handleGenerateIndividual([student.id])}
+                                      onClick={() => handleGenerateIndividual([{ classId: classItem.id, studentId: student.id }])}
                                       className="px-3 py-1 bg-purple-600 hover:bg-purple-700 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg text-[11px] font-bold transition-colors cursor-pointer flex items-center gap-1 ml-auto shadow-2xs"
                                     >
                                       <Zap className="w-3 h-3" />
@@ -1522,8 +1630,8 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                   className="px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                 >
                   <option value="all">Todas las modalidades</option>
-                  <option value="group">Solo Clases Grupales</option>
-                  <option value="individual">Solo Clases Individuales</option>
+                  <option value="group">Solo Tarifa Fija</option>
+                  <option value="individual">Solo Según Asistencia</option>
                 </select>
 
                 <div className="relative w-full sm:w-60">
@@ -1615,8 +1723,8 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                   ) : (
                     filteredHistoryInvoices.map((inv) => {
                       const isChecked = selectedHistoryInvoiceIds.has(inv.id);
-                      const hasGroup = inv.items?.some((i) => (i.class_type || 'group') === 'group');
-                      const hasIndividual = inv.items?.some((i) => i.class_type === 'individual');
+                      const hasGroup = inv.items?.some((i) => getItemClassType(i) === 'group');
+                      const hasIndividual = inv.items?.some((i) => getItemClassType(i) === 'individual');
 
                       return (
                         <tr
@@ -1661,12 +1769,12 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                             <div className="flex flex-wrap items-center gap-1.5 mb-1">
                               {hasGroup && (
                                 <span className="px-2 py-0.5 text-[10px] font-bold rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
-                                  Grupal (Adelantado)
+                                  Tarifa fija
                                 </span>
                               )}
                               {hasIndividual && (
                                 <span className="px-2 py-0.5 text-[10px] font-bold rounded bg-purple-50 text-purple-700 border border-purple-200">
-                                  Individual (Asistencia)
+                                  Según asistencia
                                 </span>
                               )}
                             </div>
@@ -1796,7 +1904,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
         onConfirmWithBlanks={handleConfirmPrintWithBlanks}
       />
 
-      {/* Custom Attendance Invoice Generator Modal */}
+      {/* Custom Attendance Invoice Generator Modal (Class -> Student) */}
       <AttendanceInvoiceGeneratorModal
         isOpen={isSingleGeneratorOpen}
         onClose={() => setIsSingleGeneratorOpen(false)}
@@ -1806,6 +1914,9 @@ export const BillingPage: React.FC<BillingPageProps> = ({
         }}
         classes={classes}
         students={students}
+        enrollments={enrollments}
+        schedules={schedules}
+        attendanceHistory={attendanceHistory}
       />
     </div>
   );

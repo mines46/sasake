@@ -10,9 +10,9 @@ import {
   Loader2
 } from 'lucide-react';
 import { mockEnrollments, mockAttendanceHistory, mockClassSchedules } from '../data/mockData';
-import type { EnrichedInvoice, ClassItem, Student } from '../types';
+import type { EnrichedInvoice, ClassItem, Student, Enrollment, ClassSchedule, Attendance } from '../types';
 import { calculateStudentAttendanceBilling } from '../utils/billingCalculator';
-import { formatCents } from '../utils/formatters';
+import { formatCents, getLocalDateString } from '../utils/formatters';
 import { invoiceApi } from '../api/invoices';
 
 interface AttendanceInvoiceGeneratorModalProps {
@@ -21,6 +21,9 @@ interface AttendanceInvoiceGeneratorModalProps {
   onInvoiceCreated: (invoice: EnrichedInvoice) => void;
   classes?: ClassItem[];
   students?: Student[];
+  enrollments?: Enrollment[];
+  schedules?: ClassSchedule[];
+  attendanceHistory?: Attendance[];
 }
 
 export const AttendanceInvoiceGeneratorModal: React.FC<AttendanceInvoiceGeneratorModalProps> = ({
@@ -29,55 +32,96 @@ export const AttendanceInvoiceGeneratorModal: React.FC<AttendanceInvoiceGenerato
   onInvoiceCreated,
   classes = [],
   students = [],
+  enrollments = mockEnrollments,
+  schedules = mockClassSchedules,
+  attendanceHistory = mockAttendanceHistory,
 }) => {
+  const [selectedClassId, setSelectedClassId] = useState('');
   const [selectedStudentId, setSelectedStudentId] = useState('');
-  const [startDate, setStartDate] = useState('2026-09-01');
-  const [endDate, setEndDate] = useState('2026-09-30');
+  const [startDate, setStartDate] = useState(() => {
+    const today = new Date();
+    return getLocalDateString(new Date(today.getFullYear(), today.getMonth(), 1));
+  });
+  const [endDate, setEndDate] = useState(() => {
+    const today = new Date();
+    return getLocalDateString(new Date(today.getFullYear(), today.getMonth() + 1, 0));
+  });
   const [discountDollars, setDiscountDollars] = useState('0');
-  const [dueDate, setDueDate] = useState('2026-10-10');
-  const [notes, setNotes] = useState('September 2026 Attendance-based Tuition Recibo');
+  const [dueDate, setDueDate] = useState(() => {
+    const due = new Date();
+    due.setDate(due.getDate() + 5);
+    return getLocalDateString(due);
+  });
+  const [notes, setNotes] = useState(() => {
+    const today = new Date();
+    return `Mes de ${today.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' })}`;
+  });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Derive active student id (fallback to first available student if current selection is invalid)
-  const activeStudentId = selectedStudentId && students.some((s) => s.id === selectedStudentId)
-    ? selectedStudentId
-    : students[0]?.id || '';
+  // 1. Derive active class id (Class -> Student flow)
+  const activeClassId =
+    selectedClassId && classes.some((c) => c.id === selectedClassId)
+      ? selectedClassId
+      : classes[0]?.id || '';
 
-  // Find student info
-  const selectedStudent = useMemo(
-    () => students.find((s) => s.id === activeStudentId),
-    [students, activeStudentId]
+  const selectedClass = useMemo(
+    () => classes.find((c) => c.id === activeClassId),
+    [classes, activeClassId]
   );
 
-  // Compute live billing calculation using our engine
+  // 2. Filter students actively enrolled in the selected class
+  const enrolledStudentsInClass = useMemo(() => {
+    if (!activeClassId) return [];
+    const enrolledIds = new Set(
+      enrollments
+        .filter((e) => e.class_id === activeClassId && e.status === 'active')
+        .map((e) => e.student_id)
+    );
+    return students.filter((s) => enrolledIds.has(s.id));
+  }, [activeClassId, enrollments, students]);
+
+  // 3. Derive active student id within the selected class
+  const activeStudentId =
+    selectedStudentId && enrolledStudentsInClass.some((s) => s.id === selectedStudentId)
+      ? selectedStudentId
+      : enrolledStudentsInClass[0]?.id || '';
+
+  const selectedStudent = useMemo(
+    () => enrolledStudentsInClass.find((s) => s.id === activeStudentId),
+    [enrolledStudentsInClass, activeStudentId]
+  );
+
+  // Compute live billing calculation scoped to (activeClassId -> activeStudentId)
   const calculation = useMemo(() => {
     const discountCents = Math.round(parseFloat(discountDollars || '0') * 100);
     return calculateStudentAttendanceBilling({
       studentId: activeStudentId,
+      classId: activeClassId || undefined,
       startDate,
       endDate,
-      enrollments: mockEnrollments,
+      enrollments,
       classes,
-      attendanceRecords: mockAttendanceHistory,
-      schedules: mockClassSchedules,
+      attendanceRecords: attendanceHistory,
+      schedules,
       discountCents,
     });
-  }, [activeStudentId, startDate, endDate, discountDollars, classes]);
+  }, [activeStudentId, activeClassId, startDate, endDate, discountDollars, enrollments, classes, attendanceHistory, schedules]);
 
   if (!isOpen) return null;
 
   const handleGenerateInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedStudent) return;
+    if (!selectedStudent || !selectedClass) return;
 
     setIsSubmitting(true);
     const discountCents = Math.round(parseFloat(discountDollars || '0') * 100);
 
     try {
-      // 1. Attempt to generate via authoritative backend endpoint
+      // 1. Attempt to generate via authoritative backend endpoint (class -> student)
       const created = await invoiceApi.generateAttendanceInvoice({
         student_id: selectedStudent.id,
+        class_id: selectedClass.id,
         start_date: startDate,
         end_date: endDate,
         due_date: dueDate,
@@ -87,7 +131,8 @@ export const AttendanceInvoiceGeneratorModal: React.FC<AttendanceInvoiceGenerato
       onInvoiceCreated(created);
     } catch {
       // 2. Fallback to client computation
-      const invoiceNum = `REC-2026-${Math.floor(1000 + Math.random() * 9000)}`;
+      const today = new Date();
+      const invoiceNum = `${today.getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
       const fallbackInvoice: EnrichedInvoice = {
         id: `inv-${Date.now()}`,
         invoice_number: invoiceNum,
@@ -96,14 +141,14 @@ export const AttendanceInvoiceGeneratorModal: React.FC<AttendanceInvoiceGenerato
         student_email: selectedStudent.email,
         guardian_name: selectedStudent.guardian_name,
         guardian_phone: selectedStudent.guardian_phone,
-        issue_date: new Date().toISOString().split('T')[0],
+        issue_date: getLocalDateString(today),
         due_date: dueDate,
         subtotal_cents: calculation.subtotal_cents,
         discount_cents: calculation.discount_cents,
         total_cents: calculation.total_cents,
         status: 'pending',
         notes,
-        created_at: new Date().toISOString(),
+        created_at: today.toISOString(),
         items: calculation.invoiceItems,
       };
       onInvoiceCreated(fallbackInvoice);
@@ -148,21 +193,46 @@ export const AttendanceInvoiceGeneratorModal: React.FC<AttendanceInvoiceGenerato
             </div>
           </div>
 
-          {/* Student & Date Range Selectors */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          {/* Class -> Student & Date Range Selectors */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Student Profile
+                1. Clase
+              </label>
+              <select
+                value={activeClassId}
+                onChange={(e) => {
+                  setSelectedClassId(e.target.value);
+                  setSelectedStudentId('');
+                }}
+                className="w-full text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 font-medium"
+              >
+                {classes.length === 0 ? (
+                  <option value="">No hay clases registradas</option>
+                ) : (
+                  classes.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.class_type === 'individual' ? 'Según asistencia' : 'Tarifa fija'})
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                2. Alumno en la clase
               </label>
               <select
                 value={activeStudentId}
                 onChange={(e) => setSelectedStudentId(e.target.value)}
-                className="w-full text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 font-medium"
+                disabled={enrolledStudentsInClass.length === 0}
+                className="w-full text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 font-medium disabled:opacity-60"
               >
-                {students.length === 0 ? (
-                  <option value="">No hay alumnos registrados</option>
+                {enrolledStudentsInClass.length === 0 ? (
+                  <option value="">No hay alumnos matriculados en esta clase</option>
                 ) : (
-                  students.map((s) => (
+                  enrolledStudentsInClass.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.first_name} {s.last_name}
                     </option>
@@ -243,7 +313,7 @@ export const AttendanceInvoiceGeneratorModal: React.FC<AttendanceInvoiceGenerato
                       <div className="flex items-center gap-2 flex-wrap text-xs pt-2 border-t border-slate-100">
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-blue-50 text-blue-700 font-semibold border border-blue-200">
                           <CheckCircle2 className="w-3 h-3 text-blue-600" />
-                          Clase Grupal — Facturación por adelantado ({item.billable_sessions} sesiones del mes)
+                          Tarifa fija — Facturación por adelantado ({item.billable_sessions} sesiones del mes)
                         </span>
                         <span className="text-[11px] text-slate-500">
                           Cobro mensual completo por adelantado
@@ -252,7 +322,7 @@ export const AttendanceInvoiceGeneratorModal: React.FC<AttendanceInvoiceGenerato
                     ) : (
                       <div className="flex items-center gap-2 flex-wrap text-xs pt-2 border-t border-slate-100">
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 font-semibold border border-purple-200">
-                          Clase Individual
+                          Según asistencia
                         </span>
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-medium border border-emerald-100">
                           <CheckCircle2 className="w-3 h-3" />

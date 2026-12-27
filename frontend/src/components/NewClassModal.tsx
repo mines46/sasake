@@ -1,22 +1,54 @@
 import { useState } from 'react';
-import { X, BookOpen, DollarSign, Users, Sparkles, Layers, UserCheck } from 'lucide-react';
-import type { ClassItem, BillingPeriod, ClassType } from '../types';
+import { X, BookOpen, DollarSign, Users, Sparkles, Layers, UserCheck, Calendar, Clock, Plus, Trash2 } from 'lucide-react';
+import type { ClassItem, BillingPeriod, ClassType, ClassSchedule } from '../types';
+
+const DAY_OPTIONS = [
+  { value: 1, label: 'Lunes' },
+  { value: 2, label: 'Martes' },
+  { value: 3, label: 'Miércoles' },
+  { value: 4, label: 'Jueves' },
+  { value: 5, label: 'Viernes' },
+  { value: 6, label: 'Sábado' },
+  { value: 7, label: 'Domingo' },
+];
+
+export interface DraftScheduleSlot {
+  day_of_week: number;
+  start_time: string; // HH:MM
+  end_time: string; // HH:MM
+}
+
+function toInputTime(t: string): string {
+  if (!t) return '09:00';
+  const parts = t.split(':');
+  return parts.length >= 2 ? `${parts[0].padStart(2, '0')}:${parts[1].padStart(2, '0')}` : t;
+}
+
+function toApiTime(t: string): string {
+  if (!t) return '09:00:00';
+  const parts = t.split(':');
+  if (parts.length === 2) return `${parts[0].padStart(2, '0')}:${parts[1].padStart(2, '0')}:00`;
+  return t;
+}
 
 interface NewClassModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onCreateClass: (newClass: ClassItem) => void;
+  onCreateClass: (newClass: ClassItem, schedules?: Omit<ClassSchedule, 'id' | 'class_id'>[]) => void;
   classToEdit?: ClassItem | null;
+  initialSchedules?: ClassSchedule[];
 }
 
 interface ClassFormInnerProps {
   classToEdit?: ClassItem | null;
-  onSubmit: (cls: ClassItem) => void;
+  initialSchedules?: ClassSchedule[];
+  onSubmit: (cls: ClassItem, schedules: Omit<ClassSchedule, 'id' | 'class_id'>[]) => void;
   onClose: () => void;
 }
 
 const ClassFormInner: React.FC<ClassFormInnerProps> = ({
   classToEdit,
+  initialSchedules = [],
   onSubmit,
   onClose,
 }) => {
@@ -25,6 +57,16 @@ const ClassFormInner: React.FC<ClassFormInnerProps> = ({
   const [instructorName, setInstructorName] = useState(classToEdit?.instructor_name || '');
   const [capacity, setCapacity] = useState(classToEdit ? String(classToEdit.capacity) : '15');
   const [classType, setClassType] = useState<ClassType>(classToEdit?.class_type || 'group');
+  const [startDate, setStartDate] = useState(classToEdit?.start_date || '');
+  const [endDate, setEndDate] = useState(classToEdit?.end_date || '');
+  const [scheduleSlots, setScheduleSlots] = useState<DraftScheduleSlot[]>(() =>
+    initialSchedules.map((s) => ({
+      day_of_week: s.day_of_week,
+      start_time: toInputTime(s.start_time),
+      end_time: toInputTime(s.end_time),
+    }))
+  );
+  const [validationError, setValidationError] = useState<string | null>(null);
   const [costPerSessionDollars, setCostPerSessionDollars] = useState(
     classToEdit ? (classToEdit.cost_per_session_cents / 100).toFixed(2) : '25.00'
   );
@@ -35,8 +77,38 @@ const ClassFormInner: React.FC<ClassFormInnerProps> = ({
     classToEdit ? classToEdit.is_active : true
   );
 
+  const handleAddSlot = () => {
+    setScheduleSlots((prev) => [
+      ...prev,
+      { day_of_week: 1, start_time: '16:00', end_time: '17:30' },
+    ]);
+  };
+
+  const handleUpdateSlot = (index: number, patch: Partial<DraftScheduleSlot>) => {
+    setScheduleSlots((prev) =>
+      prev.map((slot, i) => (i === index ? { ...slot, ...patch } : slot))
+    );
+  };
+
+  const handleRemoveSlot = (index: number) => {
+    setScheduleSlots((prev) => prev.filter((_, i) => i !== index));
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setValidationError(null);
+
+    if (startDate && endDate && endDate < startDate) {
+      setValidationError('La fecha de fin no puede ser anterior a la fecha de inicio.');
+      return;
+    }
+
+    for (const slot of scheduleSlots) {
+      if (!slot.start_time || !slot.end_time || slot.end_time <= slot.start_time) {
+        setValidationError('En cada franja horaria, la hora de fin debe ser posterior a la hora de inicio.');
+        return;
+      }
+    }
 
     const costCents = Math.round(parseFloat(costPerSessionDollars || '0') * 100);
 
@@ -50,15 +122,28 @@ const ClassFormInner: React.FC<ClassFormInnerProps> = ({
       price_cents: costCents * 8, // Standard estimate for 8 sessions/month
       billing_period: billingPeriod,
       class_type: classType,
+      start_date: startDate || undefined,
+      end_date: endDate || undefined,
       is_active: isActive,
       created_at: classToEdit ? classToEdit.created_at : new Date().toISOString(),
     };
 
-    onSubmit(classData);
+    const apiSchedules: Omit<ClassSchedule, 'id' | 'class_id'>[] = scheduleSlots.map((s) => ({
+      day_of_week: s.day_of_week,
+      start_time: toApiTime(s.start_time),
+      end_time: toApiTime(s.end_time),
+    }));
+
+    onSubmit(classData, apiSchedules);
   };
 
   return (
-    <form onSubmit={handleSubmit} className="p-6 space-y-4">
+    <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto flex-1">
+      {validationError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+          {validationError}
+        </div>
+      )}
       <div>
         <label className="block text-xs font-semibold text-slate-700 mb-1">
           Class / Course Title *
@@ -138,7 +223,7 @@ const ClassFormInner: React.FC<ClassFormInnerProps> = ({
           >
             <div className="flex items-center gap-1.5 font-bold text-xs">
               <Layers className="w-3.5 h-3.5 text-indigo-600" />
-              <span>Grupal</span>
+              <span>Tarifa fija</span>
             </div>
             <p className="text-[11px] text-slate-500 mt-1 leading-snug">
               Cobro mensual por adelantado de todas las sesiones del mes.
@@ -156,12 +241,118 @@ const ClassFormInner: React.FC<ClassFormInnerProps> = ({
           >
             <div className="flex items-center gap-1.5 font-bold text-xs">
               <UserCheck className="w-3.5 h-3.5 text-purple-600" />
-              <span>Individual</span>
+              <span>Según asistencia</span>
             </div>
             <p className="text-[11px] text-slate-500 mt-1 leading-snug">
               Cobro según asistencias registradas (asistidas + faltas sin justificar).
             </p>
           </button>
+        </div>
+      </div>
+
+      {/* Class Start & End Dates + Weekly Timetable */}
+      <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/90 space-y-3.5">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+            <Calendar className="w-4 h-4 text-indigo-600" />
+            <span>Fechas del Curso y Horario Semanal</span>
+          </div>
+          <span className="text-[11px] text-slate-400">Visible en Horario</span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Fecha de inicio
+            </label>
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="w-full text-xs sm:text-sm bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Fecha de fin
+            </label>
+            <input
+              type="date"
+              value={endDate}
+              min={startDate || undefined}
+              onChange={(e) => setEndDate(e.target.value)}
+              className="w-full text-xs sm:text-sm bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+            />
+          </div>
+        </div>
+
+        {/* Weekly Slots Builder */}
+        <div className="pt-2 border-t border-slate-200/80 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5 text-indigo-500" />
+              Franjas horarias ({scheduleSlots.length})
+            </span>
+            <button
+              type="button"
+              onClick={handleAddSlot}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-colors cursor-pointer"
+            >
+              <Plus className="w-3 h-3" />
+              Añadir franja
+            </button>
+          </div>
+
+          {scheduleSlots.length === 0 ? (
+            <p className="text-[11px] text-slate-400 italic py-1.5">
+              Sin horario asignado todavía. Pulsa «Añadir franja» para configurar los días y horas.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {scheduleSlots.map((slot, idx) => (
+                <div
+                  key={idx}
+                  className="grid grid-cols-12 gap-2 items-center bg-white p-2 rounded-lg border border-slate-200"
+                >
+                  <select
+                    value={slot.day_of_week}
+                    onChange={(e) =>
+                      handleUpdateSlot(idx, { day_of_week: Number(e.target.value) })
+                    }
+                    className="col-span-5 text-xs bg-slate-50 border border-slate-200 rounded-md px-2 py-1.5 text-slate-900 font-medium focus:outline-none focus:border-indigo-500"
+                  >
+                    {DAY_OPTIONS.map((d) => (
+                      <option key={d.value} value={d.value}>
+                        {d.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="time"
+                    value={slot.start_time}
+                    onChange={(e) => handleUpdateSlot(idx, { start_time: e.target.value })}
+                    required
+                    className="col-span-3 text-xs bg-slate-50 border border-slate-200 rounded-md px-2 py-1.5 text-slate-900 font-mono focus:outline-none focus:border-indigo-500"
+                  />
+                  <input
+                    type="time"
+                    value={slot.end_time}
+                    onChange={(e) => handleUpdateSlot(idx, { end_time: e.target.value })}
+                    required
+                    className="col-span-3 text-xs bg-slate-50 border border-slate-200 rounded-md px-2 py-1.5 text-slate-900 font-mono focus:outline-none focus:border-indigo-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveSlot(idx)}
+                    title="Eliminar franja"
+                    className="col-span-1 flex items-center justify-center p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -253,17 +444,18 @@ export const NewClassModal: React.FC<NewClassModalProps> = ({
   onClose,
   onCreateClass,
   classToEdit,
+  initialSchedules = [],
 }) => {
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
       <div 
-        className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="p-5 border-b border-slate-100 flex items-center justify-between">
+        <div className="p-5 border-b border-slate-100 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
               <BookOpen className="w-4 h-4" />
@@ -273,7 +465,7 @@ export const NewClassModal: React.FC<NewClassModalProps> = ({
                 {classToEdit ? 'Edit Class Details' : 'Create New Class'}
               </h3>
               <p className="text-xs text-slate-500">
-                {classToEdit ? 'Update course specifications & session billing price' : 'Specify course details & cost per session for billing'}
+                {classToEdit ? 'Update course specifications, dates & weekly timetable' : 'Specify course details, dates, timetable & cost per session'}
               </p>
             </div>
           </div>
@@ -287,10 +479,11 @@ export const NewClassModal: React.FC<NewClassModalProps> = ({
 
         {/* Inner Form keyed to class ID or 'new' to prevent state mismatch */}
         <ClassFormInner
-          key={classToEdit ? classToEdit.id : 'new'}
+          key={classToEdit ? `${classToEdit.id}-${initialSchedules.length}` : 'new'}
           classToEdit={classToEdit}
-          onSubmit={(cls) => {
-            onCreateClass(cls);
+          initialSchedules={initialSchedules}
+          onSubmit={(cls, schedules) => {
+            onCreateClass(cls, schedules);
             onClose();
           }}
           onClose={onClose}

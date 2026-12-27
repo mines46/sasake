@@ -78,6 +78,8 @@ export interface ClassItem {
   price_cents: number; // Legacy or fixed package tuition in cents
   billing_period: BillingPeriod;
   class_type: ClassType; // 'group' (advance monthly) | 'individual' (attendance)
+  start_date?: string; // YYYY-MM-DD
+  end_date?: string; // YYYY-MM-DD
   is_active: boolean;
   created_at: string;
 }
@@ -186,8 +188,14 @@ export interface SessionBillingBreakdown {
   total_cents: number; // billable_sessions * cost_per_session_cents
 }
 
+export interface ClassStudentTarget {
+  class_id: string;
+  student_id: string;
+}
+
 export interface CalculateBillingInput {
   student_id: string;
+  class_id?: string;
   start_date: string;
   end_date: string;
   discount_cents?: number;
@@ -195,6 +203,7 @@ export interface CalculateBillingInput {
 
 export interface GenerateInvoiceInput {
   student_id: string;
+  class_id?: string;
   start_date: string;
   end_date: string;
   due_date?: string;
@@ -203,7 +212,9 @@ export interface GenerateInvoiceInput {
 }
 
 export interface BatchGenerateInvoiceInput {
-  student_ids: string[];
+  student_ids?: string[];
+  class_id?: string;
+  targets?: ClassStudentTarget[];
   start_date: string;
   end_date: string;
   due_date?: string;

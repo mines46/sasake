@@ -104,6 +104,14 @@ func (m *mockClassStore) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
+func (m *mockClassStore) GetAllSchedules(ctx context.Context) ([]models.ClassSchedule, error) {
+	var all []models.ClassSchedule
+	for _, list := range m.schedules {
+		all = append(all, list...)
+	}
+	return all, nil
+}
+
 func (m *mockClassStore) GetSchedules(ctx context.Context, classID string) ([]models.ClassSchedule, error) {
 	return m.schedules[classID], nil
 }
@@ -119,6 +127,38 @@ func (m *mockClassStore) AddSchedule(ctx context.Context, classID string, input 
 	}
 	m.schedules[classID] = append(m.schedules[classID], sched)
 	return &sched, nil
+}
+
+func (m *mockClassStore) UpdateSchedule(ctx context.Context, scheduleID string, input models.CreateScheduleInput) (*models.ClassSchedule, error) {
+	for classID, list := range m.schedules {
+		for i, s := range list {
+			if s.ID == scheduleID {
+				list[i].DayOfWeek = input.DayOfWeek
+				list[i].StartTime = input.StartTime
+				list[i].EndTime = input.EndTime
+				list[i].Room = input.Room
+				m.schedules[classID] = list
+				return &list[i], nil
+			}
+		}
+	}
+	return nil, store.ErrNotFound
+}
+
+func (m *mockClassStore) ReplaceSchedules(ctx context.Context, classID string, inputs []models.CreateScheduleInput) ([]models.ClassSchedule, error) {
+	out := make([]models.ClassSchedule, 0, len(inputs))
+	for i, in := range inputs {
+		out = append(out, models.ClassSchedule{
+			ID:        "mock-sched-" + string(rune('1'+i)),
+			ClassID:   classID,
+			DayOfWeek: in.DayOfWeek,
+			StartTime: in.StartTime,
+			EndTime:   in.EndTime,
+			Room:      in.Room,
+		})
+	}
+	m.schedules[classID] = out
+	return out, nil
 }
 
 func (m *mockClassStore) DeleteSchedule(ctx context.Context, scheduleID string) error {
@@ -265,6 +305,42 @@ func TestClassHandler_CRUD(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &schedules)
 	if len(schedules) != 1 {
 		t.Errorf("expected 1 schedule slot, got %d", len(schedules))
+	}
+
+	// Update schedule slot
+	updateSchedBody := map[string]any{
+		"day_of_week": 3,
+		"start_time":  "10:00:00",
+		"end_time":    "11:30:00",
+	}
+	updateSchedBytes, _ := json.Marshal(updateSchedBody)
+	req = httptest.NewRequest(http.MethodPut, "/api/classes/"+created.ID+"/schedules/"+schedules[0].ID, bytes.NewReader(updateSchedBytes))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected 200 OK for updating schedule, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Replace class schedules atomically
+	replaceBody := map[string]any{
+		"schedules": []map[string]any{
+			{"day_of_week": 1, "start_time": "16:00:00", "end_time": "17:00:00"},
+			{"day_of_week": 3, "start_time": "16:00:00", "end_time": "17:00:00"},
+		},
+	}
+	replaceBytes, _ := json.Marshal(replaceBody)
+	req = httptest.NewRequest(http.MethodPut, "/api/classes/"+created.ID+"/schedules", bytes.NewReader(replaceBytes))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected 200 OK for replacing schedules, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var replaced []models.ClassSchedule
+	_ = json.Unmarshal(rec.Body.Bytes(), &replaced)
+	if len(replaced) != 2 {
+		t.Errorf("expected 2 replaced schedule slots, got %d", len(replaced))
 	}
 
 	// 7. Delete Class

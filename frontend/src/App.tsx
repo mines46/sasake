@@ -7,8 +7,8 @@ import { DashboardPage } from './pages/DashboardPage';
 import { BillingPage } from './pages/BillingPage';
 import { StudentsPage } from './pages/StudentsPage';
 import { ClassesPage } from './pages/ClassesPage';
+import { SchedulePage } from './pages/SchedulePage';
 import { 
-  CalendarDays, 
   Settings, 
   ArrowLeft 
 } from 'lucide-react';
@@ -21,6 +21,7 @@ import type {
   EnrichedInvoice, 
   Student, 
   ClassItem, 
+  ClassSchedule,
   User,
   Enrollment
 } from './types';
@@ -52,6 +53,7 @@ function App() {
   const [students, setStudents] = useState<Student[]>([]);
   const [classes, setClasses] = useState<ClassItem[]>([]);
   const [enrollments, setEnrollments] = useState<Enrollment[]>(mockEnrollments);
+  const [schedules, setSchedules] = useState<ClassSchedule[]>(mockClassSchedules);
 
   const [dbStatus, setDbStatus] = useState<'connected' | 'disconnected'>('connected');
   const [isSyncing, setIsSyncing] = useState(false);
@@ -63,11 +65,12 @@ function App() {
     }
     setIsSyncing(true);
     try {
-      const [studentsRes, classesRes, invoicesRes, enrollmentsRes] = await Promise.allSettled([
+      const [studentsRes, classesRes, invoicesRes, enrollmentsRes, schedulesRes] = await Promise.allSettled([
         studentApi.getAll(),
         classApi.getAll(),
         invoiceApi.getAll(),
         enrollmentApi.getAll(),
+        classApi.getAllSchedules(),
       ]);
 
       if (studentsRes.status === 'fulfilled') {
@@ -82,12 +85,16 @@ function App() {
       if (enrollmentsRes.status === 'fulfilled') {
         setEnrollments(enrollmentsRes.value);
       }
+      if (schedulesRes.status === 'fulfilled') {
+        setSchedules(schedulesRes.value);
+      }
 
       if (
         studentsRes.status === 'fulfilled' ||
         classesRes.status === 'fulfilled' ||
         invoicesRes.status === 'fulfilled' ||
-        enrollmentsRes.status === 'fulfilled'
+        enrollmentsRes.status === 'fulfilled' ||
+        schedulesRes.status === 'fulfilled'
       ) {
         setDbStatus('connected');
       }
@@ -102,22 +109,25 @@ function App() {
     let isMounted = true;
     const fetchInitialData = async () => {
       try {
-        const [studentsRes, classesRes, invoicesRes, enrollmentsRes] = await Promise.allSettled([
+        const [studentsRes, classesRes, invoicesRes, enrollmentsRes, schedulesRes] = await Promise.allSettled([
           studentApi.getAll(),
           classApi.getAll(),
           invoiceApi.getAll(),
           enrollmentApi.getAll(),
+          classApi.getAllSchedules(),
         ]);
         if (!isMounted) return;
         if (studentsRes.status === 'fulfilled') setStudents(studentsRes.value);
         if (classesRes.status === 'fulfilled') setClasses(classesRes.value);
         if (invoicesRes.status === 'fulfilled') setInvoices(invoicesRes.value);
         if (enrollmentsRes.status === 'fulfilled') setEnrollments(enrollmentsRes.value);
+        if (schedulesRes.status === 'fulfilled') setSchedules(schedulesRes.value);
         if (
           studentsRes.status === 'fulfilled' ||
           classesRes.status === 'fulfilled' ||
           invoicesRes.status === 'fulfilled' ||
-          enrollmentsRes.status === 'fulfilled'
+          enrollmentsRes.status === 'fulfilled' ||
+          schedulesRes.status === 'fulfilled'
         ) {
           setDbStatus('connected');
         }
@@ -348,7 +358,77 @@ function App() {
     }
   };
 
-  const handleAddClass = async (newClass: ClassItem) => {
+  const handleReplaceClassSchedules = async (
+    classId: string,
+    newSlots: Omit<ClassSchedule, 'id' | 'class_id'>[]
+  ) => {
+    try {
+      const saved = await classApi.replaceSchedules(classId, newSlots);
+      setSchedules((prev) => [...prev.filter((s) => s.class_id !== classId), ...saved]);
+    } catch (err) {
+      console.error('Failed to replace class schedules via API:', err);
+      const fallback: ClassSchedule[] = newSlots.map((slot, idx) => ({
+        id: `cs-${Date.now()}-${idx}`,
+        class_id: classId,
+        day_of_week: slot.day_of_week,
+        start_time: slot.start_time,
+        end_time: slot.end_time,
+        room: slot.room,
+      }));
+      setSchedules((prev) => [...prev.filter((s) => s.class_id !== classId), ...fallback]);
+    }
+  };
+
+  const handleAddSchedule = async (
+    classId: string,
+    slot: Omit<ClassSchedule, 'id' | 'class_id'>
+  ) => {
+    try {
+      const created = await classApi.addSchedule(classId, slot);
+      setSchedules((prev) => [...prev, created]);
+    } catch (err) {
+      console.error('Failed to add schedule via API:', err);
+      const fallback: ClassSchedule = {
+        id: `cs-${Date.now()}`,
+        class_id: classId,
+        day_of_week: slot.day_of_week,
+        start_time: slot.start_time,
+        end_time: slot.end_time,
+        room: slot.room,
+      };
+      setSchedules((prev) => [...prev, fallback]);
+    }
+  };
+
+  const handleUpdateSchedule = async (
+    classId: string,
+    scheduleId: string,
+    slot: Omit<ClassSchedule, 'id' | 'class_id'>
+  ) => {
+    try {
+      const updated = await classApi.updateSchedule(classId, scheduleId, slot);
+      setSchedules((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+    } catch (err) {
+      console.error('Failed to update schedule via API:', err);
+      setSchedules((prev) =>
+        prev.map((s) => (s.id === scheduleId ? { ...s, ...slot } : s))
+      );
+    }
+  };
+
+  const handleDeleteSchedule = async (classId: string, scheduleId: string) => {
+    try {
+      await classApi.deleteSchedule(classId, scheduleId);
+    } catch (err) {
+      console.error('Failed to delete schedule via API:', err);
+    }
+    setSchedules((prev) => prev.filter((s) => s.id !== scheduleId));
+  };
+
+  const handleAddClass = async (
+    newClass: ClassItem,
+    classSchedules?: Omit<ClassSchedule, 'id' | 'class_id'>[]
+  ) => {
     try {
       const created = await classApi.create({
         name: newClass.name,
@@ -359,16 +439,27 @@ function App() {
         price_cents: newClass.price_cents,
         billing_period: newClass.billing_period,
         class_type: newClass.class_type,
+        start_date: newClass.start_date,
+        end_date: newClass.end_date,
         is_active: newClass.is_active,
       });
       setClasses((prev) => [created, ...prev.filter((c) => c.id !== created.id)]);
+      if (classSchedules && classSchedules.length > 0) {
+        await handleReplaceClassSchedules(created.id, classSchedules);
+      }
     } catch (err) {
       console.error('Failed to create class via API:', err);
       setClasses((prev) => [newClass, ...prev]);
+      if (classSchedules && classSchedules.length > 0) {
+        await handleReplaceClassSchedules(newClass.id, classSchedules);
+      }
     }
   };
 
-  const handleUpdateClass = async (updatedClass: ClassItem) => {
+  const handleUpdateClass = async (
+    updatedClass: ClassItem,
+    classSchedules?: Omit<ClassSchedule, 'id' | 'class_id'>[]
+  ) => {
     try {
       const updated = await classApi.update(updatedClass.id, {
         name: updatedClass.name,
@@ -379,26 +470,29 @@ function App() {
         price_cents: updatedClass.price_cents,
         billing_period: updatedClass.billing_period,
         class_type: updatedClass.class_type,
+        start_date: updatedClass.start_date ?? '',
+        end_date: updatedClass.end_date ?? '',
         is_active: updatedClass.is_active,
       });
       setClasses((prev) =>
         prev.map((c) => (c.id === updated.id ? updated : c))
       );
+      if (classSchedules !== undefined) {
+        await handleReplaceClassSchedules(updated.id, classSchedules);
+      }
     } catch (err) {
       console.error('Failed to update class via API:', err);
       setClasses((prev) =>
         prev.map((c) => (c.id === updatedClass.id ? updatedClass : c))
       );
+      if (classSchedules !== undefined) {
+        await handleReplaceClassSchedules(updatedClass.id, classSchedules);
+      }
     }
   };
 
   // Tab details for remaining secondary modules
   const tabDetails: Record<string, { title: string; desc: string; icon: any }> = {
-    schedule: {
-      title: 'Timetable & Class Schedules',
-      desc: 'Weekly recurring slot distribution, room allocations, and instructor schedules.',
-      icon: CalendarDays,
-    },
     settings: {
       title: 'Academy System Settings',
       desc: 'Academy preferences, academic terms, room configurations, and system backups.',
@@ -488,6 +582,7 @@ function App() {
               students={students}
               onAddStudent={handleAddStudent}
               classes={classes}
+              enrollments={enrollments}
             />
           ) : activeTab === 'students' ? (
             /* Students & Guardian Directory */
@@ -513,7 +608,7 @@ function App() {
               classes={classes}
               students={students}
               enrollments={enrollments}
-              schedules={mockClassSchedules}
+              schedules={schedules}
               attendanceHistory={mockAttendanceHistory}
             />
           ) : activeTab === 'classes' ? (
@@ -524,9 +619,20 @@ function App() {
               onUpdateClass={handleUpdateClass}
               enrollments={enrollments}
               students={students}
-              schedules={mockClassSchedules}
+              schedules={schedules}
               onEnrollStudent={handleEnrollStudent}
               onUnenrollStudent={handleUnenrollStudent}
+            />
+          ) : activeTab === 'schedule' ? (
+            /* Weekly Timetable & Schedule Module */
+            <SchedulePage
+              classes={classes}
+              schedules={schedules}
+              students={students}
+              enrollments={enrollments}
+              onAddSchedule={handleAddSchedule}
+              onUpdateSchedule={handleUpdateSchedule}
+              onDeleteSchedule={handleDeleteSchedule}
             />
           ) : (
             /* Subpage placeholder for remaining modules */

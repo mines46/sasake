@@ -449,25 +449,37 @@ export const mockEnrollments: Enrollment[] = [
   { id: 'en-22', student_id: 'c9aa1234-456b-4567-8901-234567234568', class_id: '22222222-2222-2222-2222-222222222222', enrolled_at: '2026-09-01', status: 'active' },
 ];
 
+const _now = new Date();
+const _currentMonthPrefix = `${_now.getFullYear()}-${String(_now.getMonth() + 1).padStart(2, '0')}`;
+
 export const mockAttendanceHistory: Attendance[] = [
-  // Elena Rostova en Piano (Individual): 3 present, 1 late, 1 absent (billed), 1 excused (waived)
-  { id: 'att-01', student_id: 'f873752e-5612-4f36-9b51-3cfd81b37991', class_id: '55555555-5555-5555-5555-555555555555', date: '2026-10-01', status: 'present', notes: 'Sesión completada', recorded_at: '2026-10-01T18:30:00Z' },
-  { id: 'att-02', student_id: 'f873752e-5612-4f36-9b51-3cfd81b37991', class_id: '55555555-5555-5555-5555-555555555555', date: '2026-10-08', status: 'present', notes: 'Sesión completada', recorded_at: '2026-10-08T18:30:00Z' },
-  { id: 'att-03', student_id: 'f873752e-5612-4f36-9b51-3cfd81b37991', class_id: '55555555-5555-5555-5555-555555555555', date: '2026-10-15', status: 'late', notes: 'Retraso de 10 min, clase recuperada', recorded_at: '2026-10-15T18:30:00Z' },
-  { id: 'att-04', student_id: 'f873752e-5612-4f36-9b51-3cfd81b37991', class_id: '55555555-5555-5555-5555-555555555555', date: '2026-10-22', status: 'absent', notes: 'Inasistencia sin avisar - Facturable', recorded_at: '2026-10-22T18:30:00Z' },
-  { id: 'att-05', student_id: 'f873752e-5612-4f36-9b51-3cfd81b37991', class_id: '55555555-5555-5555-5555-555555555555', date: '2026-10-29', status: 'excused', notes: 'Cita médica justificada con volante - Exenta', recorded_at: '2026-10-29T18:30:00Z' },
+  // Elena Rostova en Piano (Según asistencia): 3 present/late, 1 absent (billed), 1 excused (waived) => 4 facturables
+  { id: 'att-01', student_id: 'f873752e-5612-4f36-9b51-3cfd81b37991', class_id: '55555555-5555-5555-5555-555555555555', date: `${_currentMonthPrefix}-01`, status: 'present', notes: 'Sesión completada', recorded_at: `${_currentMonthPrefix}-01T18:30:00Z` },
+  { id: 'att-02', student_id: 'f873752e-5612-4f36-9b51-3cfd81b37991', class_id: '55555555-5555-5555-5555-555555555555', date: `${_currentMonthPrefix}-08`, status: 'present', notes: 'Sesión completada', recorded_at: `${_currentMonthPrefix}-08T18:30:00Z` },
+  { id: 'att-03', student_id: 'f873752e-5612-4f36-9b51-3cfd81b37991', class_id: '55555555-5555-5555-5555-555555555555', date: `${_currentMonthPrefix}-15`, status: 'late', notes: 'Retraso de 10 min, clase recuperada', recorded_at: `${_currentMonthPrefix}-15T18:30:00Z` },
+  { id: 'att-04', student_id: 'f873752e-5612-4f36-9b51-3cfd81b37991', class_id: '55555555-5555-5555-5555-555555555555', date: `${_currentMonthPrefix}-22`, status: 'absent', notes: 'Inasistencia sin avisar - Facturable', recorded_at: `${_currentMonthPrefix}-22T18:30:00Z` },
+  { id: 'att-05', student_id: 'f873752e-5612-4f36-9b51-3cfd81b37991', class_id: '55555555-5555-5555-5555-555555555555', date: `${_currentMonthPrefix}-26`, status: 'excused', notes: 'Cita médica justificada con volante - Exenta', recorded_at: `${_currentMonthPrefix}-26T18:30:00Z` },
 
-  // Amara Okafor en Física (Individual): 4 present
-  { id: 'att-06', student_id: 'b23f456c-789a-4ef0-1234-567890bcdef0', class_id: '66666666-6666-6666-6666-666666666666', date: '2026-10-07', status: 'present', notes: 'Sesión completada', recorded_at: '2026-10-07T19:00:00Z' },
-  { id: 'att-07', student_id: 'b23f456c-789a-4ef0-1234-567890bcdef0', class_id: '66666666-6666-6666-6666-666666666666', date: '2026-10-14', status: 'present', notes: 'Sesión completada', recorded_at: '2026-10-14T19:00:00Z' },
-  { id: 'att-08', student_id: 'b23f456c-789a-4ef0-1234-567890bcdef0', class_id: '66666666-6666-6666-6666-666666666666', date: '2026-10-21', status: 'present', notes: 'Sesión completada', recorded_at: '2026-10-21T19:00:00Z' },
-  { id: 'att-09', student_id: 'b23f456c-789a-4ef0-1234-567890bcdef0', class_id: '66666666-6666-6666-6666-666666666666', date: '2026-10-28', status: 'present', notes: 'Sesión completada', recorded_at: '2026-10-28T19:00:00Z' },
+  // Amara Okafor en Física (Según asistencia): 4 present
+  { id: 'att-06', student_id: 'b23f456c-789a-4ef0-1234-567890bcdef0', class_id: '66666666-6666-6666-6666-666666666666', date: `${_currentMonthPrefix}-03`, status: 'present', notes: 'Sesión completada', recorded_at: `${_currentMonthPrefix}-03T19:00:00Z` },
+  { id: 'att-07', student_id: 'b23f456c-789a-4ef0-1234-567890bcdef0', class_id: '66666666-6666-6666-6666-666666666666', date: `${_currentMonthPrefix}-10`, status: 'present', notes: 'Sesión completada', recorded_at: `${_currentMonthPrefix}-10T19:00:00Z` },
+  { id: 'att-08', student_id: 'b23f456c-789a-4ef0-1234-567890bcdef0', class_id: '66666666-6666-6666-6666-666666666666', date: `${_currentMonthPrefix}-17`, status: 'present', notes: 'Sesión completada', recorded_at: `${_currentMonthPrefix}-17T19:00:00Z` },
+  { id: 'att-09', student_id: 'b23f456c-789a-4ef0-1234-567890bcdef0', class_id: '66666666-6666-6666-6666-666666666666', date: `${_currentMonthPrefix}-24`, status: 'present', notes: 'Sesión completada', recorded_at: `${_currentMonthPrefix}-24T19:00:00Z` },
 
-  // Lucía Fernández en Piano (Individual): 3 present, 1 unexcused
-  { id: 'att-10', student_id: 'd45b678e-901c-4012-3456-789012def012', class_id: '55555555-5555-5555-5555-555555555555', date: '2026-10-01', status: 'present', notes: 'Sesión completada', recorded_at: '2026-10-01T18:30:00Z' },
-  { id: 'att-11', student_id: 'd45b678e-901c-4012-3456-789012def012', class_id: '55555555-5555-5555-5555-555555555555', date: '2026-10-08', status: 'present', notes: 'Sesión completada', recorded_at: '2026-10-08T18:30:00Z' },
-  { id: 'att-12', student_id: 'd45b678e-901c-4012-3456-789012def012', class_id: '55555555-5555-5555-5555-555555555555', date: '2026-10-15', status: 'absent', notes: 'Sin justificar - Facturable', recorded_at: '2026-10-15T18:30:00Z' },
-  { id: 'att-13', student_id: 'd45b678e-901c-4012-3456-789012def012', class_id: '55555555-5555-5555-5555-555555555555', date: '2026-10-22', status: 'present', notes: 'Sesión completada', recorded_at: '2026-10-22T18:30:00Z' },
+  // Lucía Fernández en Piano (Según asistencia): 3 present, 1 unexcused => 4 facturables
+  { id: 'att-10', student_id: 'd45b678e-901c-4012-3456-789012def012', class_id: '55555555-5555-5555-5555-555555555555', date: `${_currentMonthPrefix}-01`, status: 'present', notes: 'Sesión completada', recorded_at: `${_currentMonthPrefix}-01T18:30:00Z` },
+  { id: 'att-11', student_id: 'd45b678e-901c-4012-3456-789012def012', class_id: '55555555-5555-5555-5555-555555555555', date: `${_currentMonthPrefix}-08`, status: 'present', notes: 'Sesión completada', recorded_at: `${_currentMonthPrefix}-08T18:30:00Z` },
+  { id: 'att-12', student_id: 'd45b678e-901c-4012-3456-789012def012', class_id: '55555555-5555-5555-5555-555555555555', date: `${_currentMonthPrefix}-15`, status: 'absent', notes: 'Sin justificar - Facturable', recorded_at: `${_currentMonthPrefix}-15T18:30:00Z` },
+  { id: 'att-13', student_id: 'd45b678e-901c-4012-3456-789012def012', class_id: '55555555-5555-5555-5555-555555555555', date: `${_currentMonthPrefix}-22`, status: 'present', notes: 'Sesión completada', recorded_at: `${_currentMonthPrefix}-22T18:30:00Z` },
+
+  // Irene Delgado en Piano (Según asistencia): 3 present (sin recibo emitido para probar generación)
+  { id: 'att-14', student_id: '85667890-0127-4123-4567-890123890123', class_id: '55555555-5555-5555-5555-555555555555', date: `${_currentMonthPrefix}-05`, status: 'present', notes: 'Sesión completada', recorded_at: `${_currentMonthPrefix}-05T18:30:00Z` },
+  { id: 'att-15', student_id: '85667890-0127-4123-4567-890123890123', class_id: '55555555-5555-5555-5555-555555555555', date: `${_currentMonthPrefix}-12`, status: 'present', notes: 'Sesión completada', recorded_at: `${_currentMonthPrefix}-12T18:30:00Z` },
+  { id: 'att-16', student_id: '85667890-0127-4123-4567-890123890123', class_id: '55555555-5555-5555-5555-555555555555', date: `${_currentMonthPrefix}-19`, status: 'present', notes: 'Sesión completada', recorded_at: `${_currentMonthPrefix}-19T18:30:00Z` },
+
+  // Gonzalo Castillo en Física (Según asistencia): 2 present (sin recibo emitido para probar generación)
+  { id: 'att-17', student_id: '96778901-1238-4234-5678-901234901234', class_id: '66666666-6666-6666-6666-666666666666', date: `${_currentMonthPrefix}-04`, status: 'present', notes: 'Sesión completada', recorded_at: `${_currentMonthPrefix}-04T19:00:00Z` },
+  { id: 'att-18', student_id: '96778901-1238-4234-5678-901234901234', class_id: '66666666-6666-6666-6666-666666666666', date: `${_currentMonthPrefix}-18`, status: 'present', notes: 'Sesión completada', recorded_at: `${_currentMonthPrefix}-18T19:00:00Z` },
 ];
 
 export const mockClassSchedules: ClassSchedule[] = [

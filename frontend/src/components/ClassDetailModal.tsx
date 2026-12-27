@@ -13,7 +13,7 @@ import {
   Trash2
 } from 'lucide-react';
 import type { ClassItem, Enrollment, Student, ClassSchedule } from '../types';
-import { formatCents, formatTime, getDayName, formatStudentAcademicInfo } from '../utils/formatters';
+import { formatCents, formatTime, formatDateSpanish, getDayName, formatStudentAcademicInfo } from '../utils/formatters';
 
 interface ClassDetailModalProps {
   classItem: ClassItem | null;
@@ -107,7 +107,7 @@ export const ClassDetailModal: React.FC<ClassDetailModalProps> = ({
                     ? 'bg-purple-100 text-purple-800'
                     : 'bg-blue-100 text-blue-800'
                 }`}>
-                  {classItem.class_type === 'individual' ? 'Individual' : 'Grupal'}
+                  {classItem.class_type === 'individual' ? 'Según asistencia' : 'Tarifa fija'}
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-1">
@@ -182,10 +182,20 @@ export const ClassDetailModal: React.FC<ClassDetailModalProps> = ({
 
           {/* Weekly Timetable Slots */}
           <div className="space-y-2">
-            <span className="font-bold text-slate-900 text-xs uppercase tracking-wider flex items-center gap-1.5">
-              <Calendar className="w-4 h-4 text-indigo-500" />
-              Weekly Class Schedule Slots ({classSchedules.length})
-            </span>
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <span className="font-bold text-slate-900 text-xs uppercase tracking-wider flex items-center gap-1.5">
+                <Calendar className="w-4 h-4 text-indigo-500" />
+                Horario Semanal ({classSchedules.length})
+              </span>
+              {(classItem.start_date || classItem.end_date) && (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                  <Calendar className="w-3 h-3" />
+                  {classItem.start_date ? formatDateSpanish(classItem.start_date) : 'Sin inicio'}
+                  {' – '}
+                  {classItem.end_date ? formatDateSpanish(classItem.end_date) : 'Sin fin'}
+                </span>
+              )}
+            </div>
 
             {classSchedules.length === 0 ? (
               <p className="text-xs text-slate-400 italic p-3 bg-slate-50 rounded-lg">

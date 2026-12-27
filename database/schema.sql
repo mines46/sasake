@@ -37,11 +37,15 @@ CREATE TABLE IF NOT EXISTS classes (
     price_cents INT NOT NULL DEFAULT 0, -- Legacy / optional fixed course tuition
     billing_period VARCHAR(20) NOT NULL DEFAULT 'monthly' CHECK (billing_period IN ('hourly', 'monthly', 'course')),
     class_type VARCHAR(20) NOT NULL DEFAULT 'group' CHECK (class_type IN ('group', 'individual')), -- 'group' (advance monthly) or 'individual' (attendance)
+    start_date DATE,
+    end_date DATE,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 ALTER TABLE classes ADD COLUMN IF NOT EXISTS class_type VARCHAR(20) NOT NULL DEFAULT 'group' CHECK (class_type IN ('group', 'individual'));
+ALTER TABLE classes ADD COLUMN IF NOT EXISTS start_date DATE;
+ALTER TABLE classes ADD COLUMN IF NOT EXISTS end_date DATE;
 
 -- 3. Enrollments (Many-to-Many: Students <-> Classes)
 CREATE TABLE IF NOT EXISTS enrollments (
@@ -97,11 +101,14 @@ CREATE TABLE IF NOT EXISTS invoices (
 CREATE TABLE IF NOT EXISTS invoice_items (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     invoice_id UUID NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+    class_id UUID REFERENCES classes(id) ON DELETE SET NULL,
     description VARCHAR(255) NOT NULL,
     quantity INT NOT NULL DEFAULT 1,
     unit_price_cents INT NOT NULL,
     total_cents INT NOT NULL
 );
+
+ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS class_id UUID REFERENCES classes(id) ON DELETE SET NULL;
 
 -- 8. Users & Roles (Authentication & Access Control)
 CREATE TABLE IF NOT EXISTS users (

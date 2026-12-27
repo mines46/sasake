@@ -6,10 +6,35 @@ import (
 	"log"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"sasake-backend/utils"
 )
+
+var spanishMonths = []string{
+	"Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+	"Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
+}
+
+func countScheduledSessionsInMonth(year int, month time.Month, isoWeekdays ...int) int {
+	allowed := make(map[int]bool, len(isoWeekdays))
+	for _, d := range isoWeekdays {
+		allowed[d] = true
+	}
+	count := 0
+	firstDay := time.Date(year, month, 1, 0, 0, 0, 0, time.UTC)
+	for cur := firstDay; cur.Month() == month; cur = cur.AddDate(0, 0, 1) {
+		isoDay := int(cur.Weekday())
+		if isoDay == 0 {
+			isoDay = 7
+		}
+		if allowed[isoDay] {
+			count++
+		}
+	}
+	return count
+}
 
 // CheckAndSeedDevelopmentData checks if the environment is development (ENV=development or SEED_MOCK_DATA=true).
 // If in development and the database is empty, it automatically populates the full mock dataset.
@@ -73,18 +98,26 @@ func SeedMockData(ctx context.Context, pool *pgxpool.Pool) error {
 		return fmt.Errorf("failed to seed users: %w", err)
 	}
 
-	// 2. Seed Classes
-	classesSQL := `
-		INSERT INTO classes (id, name, description, instructor_name, capacity, cost_per_session_cents, price_cents, billing_period, class_type, is_active, created_at)
+	// 2. Seed Classes (with current academic year start/end dates so they appear cleanly on the timetable)
+	nowYear := time.Now().Year()
+	courseStart := fmt.Sprintf("%04d-09-01", nowYear)
+	courseEnd := fmt.Sprintf("%04d-06-30", nowYear+1)
+	if time.Now().Month() < time.September {
+		courseStart = fmt.Sprintf("%04d-09-01", nowYear-1)
+		courseEnd = fmt.Sprintf("%04d-06-30", nowYear)
+	}
+
+	classesSQL := fmt.Sprintf(`
+		INSERT INTO classes (id, name, description, instructor_name, capacity, cost_per_session_cents, price_cents, billing_period, class_type, start_date, end_date, is_active, created_at)
 		VALUES 
-		('11111111-1111-1111-1111-111111111111', 'Matemáticas Avanzadas (Selectividad)', 'Preparación intensiva para EBAU / Selectividad. Cálculo, matrices y geometría.', 'Dr. Arthur Vance', 16, 2500, 20000, 'monthly', 'group', TRUE, NOW()),
-		('22222222-2222-2222-2222-222222222222', 'Programación Python & Robótica 101', 'Programación aplicada, microcontroladores Arduino y algoritmos prácticos.', 'Sarah Jenkins', 12, 3000, 24000, 'monthly', 'group', TRUE, NOW()),
-		('33333333-3333-3333-3333-333333333333', 'Inglés B2 First (Cambridge)', 'Gramática, vocabulario y speaking enfocado a certificaciones oficiales de Cambridge.', 'Takeshi Yamada', 14, 2000, 16000, 'monthly', 'group', TRUE, NOW()),
-		('44444444-4444-4444-4444-444444444444', 'Arte Digital & Ilustración', 'Composición, teoría del color, modelado 2D y técnicas digitales modernas.', 'Maya Lin', 10, 2200, 17600, 'monthly', 'group', TRUE, NOW()),
-		('55555555-5555-5555-5555-555555555555', 'Masterclass Individual de Piano', 'Clases particulares de técnica acústica y repertorio para pianistas.', 'Julian Cole', 1, 3500, 28000, 'monthly', 'individual', TRUE, NOW()),
-		('66666666-6666-6666-6666-666666666666', 'Clase Particular de Física y Química', 'Refuerzo individualizado de cinemática, termodinámica y estequiometría.', 'Dr. Marcos Valdés', 1, 3000, 24000, 'monthly', 'individual', TRUE, NOW())
+		('11111111-1111-1111-1111-111111111111', 'Matemáticas Avanzadas (Selectividad)', 'Preparación intensiva para EBAU / Selectividad. Cálculo, matrices y geometría.', 'Dr. Arthur Vance', 16, 2500, 20000, 'monthly', 'group', '%[1]s', '%[2]s', TRUE, NOW()),
+		('22222222-2222-2222-2222-222222222222', 'Programación Python & Robótica 101', 'Programación aplicada, microcontroladores Arduino y algoritmos prácticos.', 'Sarah Jenkins', 12, 3000, 24000, 'monthly', 'group', '%[1]s', '%[2]s', TRUE, NOW()),
+		('33333333-3333-3333-3333-333333333333', 'Inglés B2 First (Cambridge)', 'Gramática, vocabulario y speaking enfocado a certificaciones oficiales de Cambridge.', 'Takeshi Yamada', 14, 2000, 16000, 'monthly', 'group', '%[1]s', '%[2]s', TRUE, NOW()),
+		('44444444-4444-4444-4444-444444444444', 'Arte Digital & Ilustración', 'Composición, teoría del color, modelado 2D y técnicas digitales modernas.', 'Maya Lin', 10, 2200, 17600, 'monthly', 'group', '%[1]s', '%[2]s', TRUE, NOW()),
+		('55555555-5555-5555-5555-555555555555', 'Masterclass Individual de Piano', 'Clases particulares de técnica acústica y repertorio para pianistas.', 'Julian Cole', 1, 3500, 28000, 'monthly', 'individual', '%[1]s', '%[2]s', TRUE, NOW()),
+		('66666666-6666-6666-6666-666666666666', 'Clase Particular de Física y Química', 'Refuerzo individualizado de cinemática, termodinámica y estequiometría.', 'Dr. Marcos Valdés', 1, 3000, 24000, 'monthly', 'individual', '%[1]s', '%[2]s', TRUE, NOW())
 		ON CONFLICT (id) DO NOTHING;
-	`
+	`, courseStart, courseEnd)
 	if _, err := tx.Exec(ctx, classesSQL); err != nil {
 		return fmt.Errorf("failed to seed classes: %w", err)
 	}
@@ -172,66 +205,88 @@ func SeedMockData(ctx context.Context, pool *pgxpool.Pool) error {
 		return fmt.Errorf("failed to seed enrollments: %w", err)
 	}
 
-	// 6. Seed Attendance Records
-	attendanceSQL := `
+	// Dynamic current-month dates and exact scheduled session counts for Tarifa fija classes
+	now := time.Now()
+	year := now.Year()
+	month := now.Month()
+	monthPrefix := fmt.Sprintf("%04d-%02d", year, int(month))
+	monthLabel := fmt.Sprintf("Mensualidad %s %d", spanishMonths[int(month)-1], year)
+	issueDate := now.Format("2006-01-02")
+	dueDate := now.AddDate(0, 0, 5).Format("2006-01-02")
+
+	// Compute real scheduled sessions in the current month matching class_schedules
+	mathSessions := countScheduledSessionsInMonth(year, month, 2, 5)   // Tue & Fri (25.00 €/session)
+	mathTotal := mathSessions * 2500
+	pythonSessions := countScheduledSessionsInMonth(year, month, 1, 3) // Mon & Wed (30.00 €/session)
+	pythonTotal := pythonSessions * 3000
+	englishSessions := countScheduledSessionsInMonth(year, month, 2, 4) // Tue & Thu (20.00 €/session)
+	englishTotal := englishSessions * 2000
+	artSessions := countScheduledSessionsInMonth(year, month, 6) // Sat (22.00 €/session)
+	artTotal := artSessions * 2200
+
+	// 6. Seed Attendance Records (current month)
+	attendanceSQL := fmt.Sprintf(`
 		INSERT INTO attendance (student_id, class_id, date, status, notes, recorded_at)
 		VALUES 
-		('f873752e-5612-4f36-9b51-3cfd81b37991', '55555555-5555-5555-5555-555555555555', '2026-10-01', 'present', 'Sesión completada', NOW()),
-		('f873752e-5612-4f36-9b51-3cfd81b37991', '55555555-5555-5555-5555-555555555555', '2026-10-08', 'present', 'Sesión completada', NOW()),
-		('f873752e-5612-4f36-9b51-3cfd81b37991', '55555555-5555-5555-5555-555555555555', '2026-10-15', 'late', 'Retraso de 10 min, clase recuperada', NOW()),
-		('f873752e-5612-4f36-9b51-3cfd81b37991', '55555555-5555-5555-5555-555555555555', '2026-10-22', 'absent', 'Inasistencia sin avisar - Facturable', NOW()),
-		('f873752e-5612-4f36-9b51-3cfd81b37991', '55555555-5555-5555-5555-555555555555', '2026-10-29', 'excused', 'Cita médica justificada con volante - Exenta', NOW()),
-		('b23f456c-789a-4ef0-1234-567890bcdef0', '66666666-6666-6666-6666-666666666666', '2026-10-07', 'present', 'Sesión completada', NOW()),
-		('b23f456c-789a-4ef0-1234-567890bcdef0', '66666666-6666-6666-6666-666666666666', '2026-10-14', 'present', 'Sesión completada', NOW()),
-		('b23f456c-789a-4ef0-1234-567890bcdef0', '66666666-6666-6666-6666-666666666666', '2026-10-21', 'present', 'Sesión completada', NOW()),
-		('b23f456c-789a-4ef0-1234-567890bcdef0', '66666666-6666-6666-6666-666666666666', '2026-10-28', 'present', 'Sesión completada', NOW()),
-		('d45b678e-901c-4012-3456-789012def012', '55555555-5555-5555-5555-555555555555', '2026-10-01', 'present', 'Sesión completada', NOW()),
-		('d45b678e-901c-4012-3456-789012def012', '55555555-5555-5555-5555-555555555555', '2026-10-08', 'present', 'Sesión completada', NOW()),
-		('d45b678e-901c-4012-3456-789012def012', '55555555-5555-5555-5555-555555555555', '2026-10-15', 'absent', 'Sin justificar - Facturable', NOW()),
-		('d45b678e-901c-4012-3456-789012def012', '55555555-5555-5555-5555-555555555555', '2026-10-22', 'present', 'Sesión completada', NOW())
+		('f873752e-5612-4f36-9b51-3cfd81b37991', '55555555-5555-5555-5555-555555555555', '%[1]s-01', 'present', 'Sesión completada', NOW()),
+		('f873752e-5612-4f36-9b51-3cfd81b37991', '55555555-5555-5555-5555-555555555555', '%[1]s-08', 'present', 'Sesión completada', NOW()),
+		('f873752e-5612-4f36-9b51-3cfd81b37991', '55555555-5555-5555-5555-555555555555', '%[1]s-15', 'late', 'Retraso de 10 min, clase recuperada', NOW()),
+		('f873752e-5612-4f36-9b51-3cfd81b37991', '55555555-5555-5555-5555-555555555555', '%[1]s-22', 'absent', 'Inasistencia sin avisar - Facturable', NOW()),
+		('f873752e-5612-4f36-9b51-3cfd81b37991', '55555555-5555-5555-5555-555555555555', '%[1]s-26', 'excused', 'Cita médica justificada con volante - Exenta', NOW()),
+		('b23f456c-789a-4ef0-1234-567890bcdef0', '66666666-6666-6666-6666-666666666666', '%[1]s-03', 'present', 'Sesión completada', NOW()),
+		('b23f456c-789a-4ef0-1234-567890bcdef0', '66666666-6666-6666-6666-666666666666', '%[1]s-10', 'present', 'Sesión completada', NOW()),
+		('b23f456c-789a-4ef0-1234-567890bcdef0', '66666666-6666-6666-6666-666666666666', '%[1]s-17', 'present', 'Sesión completada', NOW()),
+		('b23f456c-789a-4ef0-1234-567890bcdef0', '66666666-6666-6666-6666-666666666666', '%[1]s-24', 'present', 'Sesión completada', NOW()),
+		('d45b678e-901c-4012-3456-789012def012', '55555555-5555-5555-5555-555555555555', '%[1]s-01', 'present', 'Sesión completada', NOW()),
+		('d45b678e-901c-4012-3456-789012def012', '55555555-5555-5555-5555-555555555555', '%[1]s-08', 'present', 'Sesión completada', NOW()),
+		('d45b678e-901c-4012-3456-789012def012', '55555555-5555-5555-5555-555555555555', '%[1]s-15', 'absent', 'Sin justificar - Facturable', NOW()),
+		('d45b678e-901c-4012-3456-789012def012', '55555555-5555-5555-5555-555555555555', '%[1]s-22', 'present', 'Sesión completada', NOW()),
+		('85667890-0127-4123-4567-890123890123', '55555555-5555-5555-5555-555555555555', '%[1]s-05', 'present', 'Sesión completada', NOW()),
+		('85667890-0127-4123-4567-890123890123', '55555555-5555-5555-5555-555555555555', '%[1]s-12', 'present', 'Sesión completada', NOW()),
+		('85667890-0127-4123-4567-890123890123', '55555555-5555-5555-5555-555555555555', '%[1]s-19', 'present', 'Sesión completada', NOW()),
+		('96778901-1238-4234-5678-901234901234', '66666666-6666-6666-6666-666666666666', '%[1]s-04', 'present', 'Sesión completada', NOW()),
+		('96778901-1238-4234-5678-901234901234', '66666666-6666-6666-6666-666666666666', '%[1]s-18', 'present', 'Sesión completada', NOW())
 		ON CONFLICT (student_id, class_id, date) DO NOTHING;
-	`
+	`, monthPrefix)
 	if _, err := tx.Exec(ctx, attendanceSQL); err != nil {
 		return fmt.Errorf("failed to seed attendance: %w", err)
 	}
 
-	// 7. Seed Invoices
-	invoicesSQL := `
+	// 7. Seed Invoices (strictly 1 receipt per class -> student, totals matching real current-month sessions)
+	invoicesSQL := fmt.Sprintf(`
 		INSERT INTO invoices (id, invoice_number, student_id, issue_date, due_date, subtotal_cents, discount_cents, total_cents, status, paid_at, notes, created_at)
 		VALUES 
-		('00000000-0000-0000-0004-000000000001', '2026-0001', 'f873752e-5612-4f36-9b51-3cfd81b37991', '2026-10-01', '2026-10-10', 34000, 0, 34000, 'paid', '2026-10-03T10:00:00Z', 'Mensualidad Octubre 2026', NOW()),
-		('00000000-0000-0000-0004-000000000002', '2026-0002', 'a12e345b-6789-4def-0123-456789abcdef', '2026-10-01', '2026-10-10', 24000, 0, 24000, 'paid', '2026-10-04T12:00:00Z', 'Mensualidad Octubre 2026', NOW()),
-		('00000000-0000-0000-0004-000000000003', '2026-0003', 'b23f456c-789a-4ef0-1234-567890bcdef0', '2026-10-01', '2026-10-10', 28000, 0, 28000, 'pending', NULL, 'Mensualidad Octubre 2026', NOW()),
-		('00000000-0000-0000-0004-000000000004', '2026-0004', 'c34a567d-890b-4f01-2345-678901cdef01', '2026-10-01', '2026-10-10', 20000, 0, 20000, 'paid', '2026-10-02T09:30:00Z', 'Mensualidad Octubre 2026', NOW()),
-		('00000000-0000-0000-0004-000000000005', '2026-0005', 'd45b678e-901c-4012-3456-789012def012', '2026-10-01', '2026-10-10', 14000, 0, 14000, 'paid', '2026-10-05T16:00:00Z', 'Mensualidad Octubre 2026', NOW()),
-		('00000000-0000-0000-0004-000000000006', '2026-0006', 'e56c789f-012d-4123-4567-890123ef0123', '2026-10-01', '2026-10-10', 8800, 0, 8800, 'pending', NULL, 'Mensualidad Octubre 2026', NOW()),
-		('00000000-0000-0000-0004-000000000007', '2026-0007', 'f67d8901-123e-4234-5678-901234f01234', '2026-10-01', '2026-10-10', 20000, 0, 20000, 'paid', '2026-10-04T11:00:00Z', 'Mensualidad Octubre 2026', NOW()),
-		('00000000-0000-0000-0004-000000000008', '2026-0008', '078e9012-234f-4345-6789-012345012345', '2026-10-01', '2026-10-10', 24000, 0, 24000, 'pending', NULL, 'Mensualidad Octubre 2026', NOW()),
-		('00000000-0000-0000-0004-000000000009', '2026-0009', '189f0123-3450-4456-7890-123456123456', '2026-10-01', '2026-10-10', 16000, 0, 16000, 'paid', '2026-10-06T18:00:00Z', 'Mensualidad Octubre 2026', NOW()),
-		('00000000-0000-0000-0004-000000000010', '2026-0010', '29001234-4561-4567-8901-234567234567', '2026-10-01', '2026-10-10', 8800, 0, 8800, 'paid', '2026-10-05T14:00:00Z', 'Mensualidad Octubre 2026', NOW())
+		('00000000-0000-0000-0004-000000000001', '%[1]d-0001', 'f873752e-5612-4f36-9b51-3cfd81b37991', '%[2]s', '%[3]s', %[5]d, 0, %[5]d, 'paid', NOW(), '%[4]s — Matemáticas Avanzadas (Tarifa fija)', NOW()),
+		('00000000-0000-0000-0004-000000000002', '%[1]d-0002', 'f873752e-5612-4f36-9b51-3cfd81b37991', '%[2]s', '%[3]s', 14000, 0, 14000, 'paid', NOW(), '%[4]s — Masterclass Individual de Piano (Según asistencia)', NOW()),
+		('00000000-0000-0000-0004-000000000003', '%[1]d-0003', 'a12e345b-6789-4def-0123-456789abcdef', '%[2]s', '%[3]s', %[6]d, 0, %[6]d, 'paid', NOW(), '%[4]s — Programación Python & Robótica 101 (Tarifa fija)', NOW()),
+		('00000000-0000-0000-0004-000000000004', '%[1]d-0004', 'b23f456c-789a-4ef0-1234-567890bcdef0', '%[2]s', '%[3]s', %[7]d, 0, %[7]d, 'pending', NULL, '%[4]s — Inglés B2 First (Cambridge) (Tarifa fija)', NOW()),
+		('00000000-0000-0000-0004-000000000005', '%[1]d-0005', 'b23f456c-789a-4ef0-1234-567890bcdef0', '%[2]s', '%[3]s', 12000, 0, 12000, 'pending', NULL, '%[4]s — Clase Particular de Física y Química (Según asistencia)', NOW()),
+		('00000000-0000-0000-0004-000000000006', '%[1]d-0006', 'c34a567d-890b-4f01-2345-678901cdef01', '%[2]s', '%[3]s', %[5]d, 0, %[5]d, 'paid', NOW(), '%[4]s — Matemáticas Avanzadas (Tarifa fija)', NOW()),
+		('00000000-0000-0000-0004-000000000007', '%[1]d-0007', 'd45b678e-901c-4012-3456-789012def012', '%[2]s', '%[3]s', 14000, 0, 14000, 'paid', NOW(), '%[4]s — Masterclass Individual de Piano (Según asistencia)', NOW()),
+		('00000000-0000-0000-0004-000000000008', '%[1]d-0008', 'e56c789f-012d-4123-4567-890123ef0123', '%[2]s', '%[3]s', %[8]d, 0, %[8]d, 'pending', NULL, '%[4]s — Arte Digital & Ilustración (Tarifa fija)', NOW()),
+		('00000000-0000-0000-0004-000000000009', '%[1]d-0009', 'f67d8901-123e-4234-5678-901234f01234', '%[2]s', '%[3]s', %[5]d, 0, %[5]d, 'paid', NOW(), '%[4]s — Matemáticas Avanzadas (Tarifa fija)', NOW()),
+		('00000000-0000-0000-0004-000000000010', '%[1]d-0010', '078e9012-234f-4345-6789-012345012345', '%[2]s', '%[3]s', %[6]d, 0, %[6]d, 'pending', NULL, '%[4]s — Programación Python & Robótica 101 (Tarifa fija)', NOW())
 		ON CONFLICT (id) DO NOTHING;
-	`
+	`, year, issueDate, dueDate, monthLabel, mathTotal, pythonTotal, englishTotal, artTotal)
 	if _, err := tx.Exec(ctx, invoicesSQL); err != nil {
 		return fmt.Errorf("failed to seed invoices: %w", err)
 	}
 
-	// 8. Seed Line Items
-	invoiceItemsSQL := `
-		INSERT INTO invoice_items (invoice_id, description, quantity, unit_price_cents, total_cents)
+	// 8. Seed Line Items (1 item per invoice, linked by class_id, exact current-month counts)
+	invoiceItemsSQL := fmt.Sprintf(`
+		INSERT INTO invoice_items (invoice_id, class_id, description, quantity, unit_price_cents, total_cents)
 		VALUES 
-		('00000000-0000-0000-0004-000000000001', 'Matemáticas Avanzadas (Grupal) — Cuota mensual adelantada (8 sesiones)', 8, 2500, 20000),
-		('00000000-0000-0000-0004-000000000001', 'Masterclass Individual de Piano (Individual) — 4 sesiones (3 asistidas, 1 no justificada facturada)', 4, 3500, 14000),
-		('00000000-0000-0000-0004-000000000002', 'Programación Python & Robótica 101 (Grupal) — Cuota mensual adelantada (8 sesiones)', 8, 3000, 24000),
-		('00000000-0000-0000-0004-000000000003', 'Inglés B2 First (Cambridge) (Grupal) — Cuota mensual adelantada (8 sesiones)', 8, 2000, 16000),
-		('00000000-0000-0000-0004-000000000003', 'Clase Particular de Física y Química (Individual) — 4 sesiones (4 asistidas)', 4, 3000, 12000),
-		('00000000-0000-0000-0004-000000000004', 'Matemáticas Avanzadas (Grupal) — Cuota mensual adelantada (8 sesiones)', 8, 2500, 20000),
-		('00000000-0000-0000-0004-000000000005', 'Masterclass Individual de Piano (Individual) — 4 sesiones (3 asistidas, 1 no justificada facturada)', 4, 3500, 14000),
-		('00000000-0000-0000-0004-000000000006', 'Arte Digital & Ilustración (Grupal) — Cuota mensual adelantada (4 sesiones)', 4, 2200, 8800),
-		('00000000-0000-0000-0004-000000000007', 'Matemáticas Avanzadas (Grupal) — Cuota mensual adelantada (8 sesiones)', 8, 2500, 20000),
-		('00000000-0000-0000-0004-000000000008', 'Programación Python & Robótica 101 (Grupal) — Cuota mensual adelantada (8 sesiones)', 8, 3000, 24000),
-		('00000000-0000-0000-0004-000000000009', 'Inglés B2 First (Cambridge) (Grupal) — Cuota mensual adelantada (8 sesiones)', 8, 2000, 16000),
-		('00000000-0000-0000-0004-000000000010', 'Arte Digital & Ilustración (Grupal) — Cuota mensual adelantada (4 sesiones)', 4, 2200, 8800);
-	`
+		('00000000-0000-0000-0004-000000000001', '11111111-1111-1111-1111-111111111111', 'Matemáticas Avanzadas (Selectividad) (Tarifa fija) — Cuota mensual adelantada (%[1]d sesiones)', %[1]d, 2500, %[2]d),
+		('00000000-0000-0000-0004-000000000002', '55555555-5555-5555-5555-555555555555', 'Masterclass Individual de Piano (Según asistencia) — 4 sesiones (3 asistidas, 1 no justificada facturada)', 4, 3500, 14000),
+		('00000000-0000-0000-0004-000000000003', '22222222-2222-2222-2222-222222222222', 'Programación Python & Robótica 101 (Tarifa fija) — Cuota mensual adelantada (%[3]d sesiones)', %[3]d, 3000, %[4]d),
+		('00000000-0000-0000-0004-000000000004', '33333333-3333-3333-3333-333333333333', 'Inglés B2 First (Cambridge) (Tarifa fija) — Cuota mensual adelantada (%[5]d sesiones)', %[5]d, 2000, %[6]d),
+		('00000000-0000-0000-0004-000000000005', '66666666-6666-6666-6666-666666666666', 'Clase Particular de Física y Química (Según asistencia) — 4 sesiones (4 asistidas)', 4, 3000, 12000),
+		('00000000-0000-0000-0004-000000000006', '11111111-1111-1111-1111-111111111111', 'Matemáticas Avanzadas (Selectividad) (Tarifa fija) — Cuota mensual adelantada (%[1]d sesiones)', %[1]d, 2500, %[2]d),
+		('00000000-0000-0000-0004-000000000007', '55555555-5555-5555-5555-555555555555', 'Masterclass Individual de Piano (Según asistencia) — 4 sesiones (3 asistidas, 1 no justificada facturada)', 4, 3500, 14000),
+		('00000000-0000-0000-0004-000000000008', '44444444-4444-4444-4444-444444444444', 'Arte Digital & Ilustración (Tarifa fija) — Cuota mensual adelantada (%[7]d sesiones)', %[7]d, 2200, %[8]d),
+		('00000000-0000-0000-0004-000000000009', '11111111-1111-1111-1111-111111111111', 'Matemáticas Avanzadas (Selectividad) (Tarifa fija) — Cuota mensual adelantada (%[1]d sesiones)', %[1]d, 2500, %[2]d),
+		('00000000-0000-0000-0004-000000000010', '22222222-2222-2222-2222-222222222222', 'Programación Python & Robótica 101 (Tarifa fija) — Cuota mensual adelantada (%[3]d sesiones)', %[3]d, 3000, %[4]d);
+	`, mathSessions, mathTotal, pythonSessions, pythonTotal, englishSessions, englishTotal, artSessions, artTotal)
 	if _, err := tx.Exec(ctx, invoiceItemsSQL); err != nil {
 		return fmt.Errorf("failed to seed invoice items: %w", err)
 	}

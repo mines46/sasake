@@ -17,9 +17,23 @@ type ClassStore interface {
 	Create(ctx context.Context, input models.CreateClassInput) (*models.Class, error)
 	Update(ctx context.Context, id string, input models.UpdateClassInput) (*models.Class, error)
 	Delete(ctx context.Context, id string) error
+	GetAllSchedules(ctx context.Context) ([]models.ClassSchedule, error)
 	GetSchedules(ctx context.Context, classID string) ([]models.ClassSchedule, error)
 	AddSchedule(ctx context.Context, classID string, input models.CreateScheduleInput) (*models.ClassSchedule, error)
+	UpdateSchedule(ctx context.Context, scheduleID string, input models.CreateScheduleInput) (*models.ClassSchedule, error)
+	ReplaceSchedules(ctx context.Context, classID string, schedules []models.CreateScheduleInput) ([]models.ClassSchedule, error)
 	DeleteSchedule(ctx context.Context, scheduleID string) error
+}
+
+func nullableDatePtr(s *string) *string {
+	if s == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(*s)
+	if trimmed == "" {
+		return nil
+	}
+	return &trimmed
 }
 
 type PostgresClassStore struct {
@@ -32,7 +46,7 @@ func NewClassStore(pool *pgxpool.Pool) *PostgresClassStore {
 
 func (s *PostgresClassStore) GetAll(ctx context.Context, activeOnly *bool, search string) ([]models.Class, error) {
 	query := `
-		SELECT id, name, description, instructor_name, capacity, cost_per_session_cents, price_cents, billing_period, COALESCE(class_type, 'group'), is_active, created_at
+		SELECT id, name, description, instructor_name, capacity, cost_per_session_cents, price_cents, billing_period, COALESCE(class_type, 'group'), start_date::text, end_date::text, is_active, created_at
 		FROM classes
 		WHERE 1=1
 	`
@@ -73,6 +87,8 @@ func (s *PostgresClassStore) GetAll(ctx context.Context, activeOnly *bool, searc
 			&c.PriceCents,
 			&c.BillingPeriod,
 			&c.ClassType,
+			&c.StartDate,
+			&c.EndDate,
 			&c.IsActive,
 			&c.CreatedAt,
 		); err != nil {
@@ -90,7 +106,7 @@ func (s *PostgresClassStore) GetAll(ctx context.Context, activeOnly *bool, searc
 
 func (s *PostgresClassStore) GetByID(ctx context.Context, id string) (*models.Class, error) {
 	query := `
-		SELECT id, name, description, instructor_name, capacity, cost_per_session_cents, price_cents, billing_period, COALESCE(class_type, 'group'), is_active, created_at
+		SELECT id, name, description, instructor_name, capacity, cost_per_session_cents, price_cents, billing_period, COALESCE(class_type, 'group'), start_date::text, end_date::text, is_active, created_at
 		FROM classes
 		WHERE id = $1
 	`
@@ -105,6 +121,8 @@ func (s *PostgresClassStore) GetByID(ctx context.Context, id string) (*models.Cl
 		&c.PriceCents,
 		&c.BillingPeriod,
 		&c.ClassType,
+		&c.StartDate,
+		&c.EndDate,
 		&c.IsActive,
 		&c.CreatedAt,
 	)
@@ -140,9 +158,9 @@ func (s *PostgresClassStore) Create(ctx context.Context, input models.CreateClas
 	}
 
 	query := `
-		INSERT INTO classes (name, description, instructor_name, capacity, cost_per_session_cents, price_cents, billing_period, class_type, is_active)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-		RETURNING id, name, description, instructor_name, capacity, cost_per_session_cents, price_cents, billing_period, class_type, is_active, created_at
+		INSERT INTO classes (name, description, instructor_name, capacity, cost_per_session_cents, price_cents, billing_period, class_type, start_date, end_date, is_active)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date, $10::date, $11)
+		RETURNING id, name, description, instructor_name, capacity, cost_per_session_cents, price_cents, billing_period, class_type, start_date::text, end_date::text, is_active, created_at
 	`
 
 	var c models.Class
@@ -157,6 +175,8 @@ func (s *PostgresClassStore) Create(ctx context.Context, input models.CreateClas
 		input.PriceCents,
 		billingPeriod,
 		classType,
+		nullableDatePtr(input.StartDate),
+		nullableDatePtr(input.EndDate),
 		isActive,
 	).Scan(
 		&c.ID,
@@ -168,6 +188,8 @@ func (s *PostgresClassStore) Create(ctx context.Context, input models.CreateClas
 		&c.PriceCents,
 		&c.BillingPeriod,
 		&c.ClassType,
+		&c.StartDate,
+		&c.EndDate,
 		&c.IsActive,
 		&c.CreatedAt,
 	)
@@ -223,6 +245,16 @@ func (s *PostgresClassStore) Update(ctx context.Context, id string, input models
 		args = append(args, *input.ClassType)
 		argIdx++
 	}
+	if input.StartDate != nil {
+		setClauses = append(setClauses, fmt.Sprintf("start_date = $%d::date", argIdx))
+		args = append(args, nullableDatePtr(input.StartDate))
+		argIdx++
+	}
+	if input.EndDate != nil {
+		setClauses = append(setClauses, fmt.Sprintf("end_date = $%d::date", argIdx))
+		args = append(args, nullableDatePtr(input.EndDate))
+		argIdx++
+	}
 	if input.IsActive != nil {
 		setClauses = append(setClauses, fmt.Sprintf("is_active = $%d", argIdx))
 		args = append(args, *input.IsActive)
@@ -237,7 +269,7 @@ func (s *PostgresClassStore) Update(ctx context.Context, id string, input models
 		UPDATE classes
 		SET %s
 		WHERE id = $1
-		RETURNING id, name, description, instructor_name, capacity, cost_per_session_cents, price_cents, billing_period, class_type, is_active, created_at
+		RETURNING id, name, description, instructor_name, capacity, cost_per_session_cents, price_cents, billing_period, class_type, start_date::text, end_date::text, is_active, created_at
 	`, strings.Join(setClauses, ", "))
 
 	var c models.Class
@@ -251,6 +283,8 @@ func (s *PostgresClassStore) Update(ctx context.Context, id string, input models
 		&c.PriceCents,
 		&c.BillingPeriod,
 		&c.ClassType,
+		&c.StartDate,
+		&c.EndDate,
 		&c.IsActive,
 		&c.CreatedAt,
 	)
@@ -275,6 +309,41 @@ func (s *PostgresClassStore) Delete(ctx context.Context, id string) error {
 	}
 
 	return nil
+}
+
+func (s *PostgresClassStore) GetAllSchedules(ctx context.Context) ([]models.ClassSchedule, error) {
+	query := `
+		SELECT id, class_id, day_of_week, start_time::text, end_time::text, room
+		FROM class_schedules
+		ORDER BY day_of_week, start_time
+	`
+	rows, err := s.pool.Query(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query all schedules: %w", err)
+	}
+	defer rows.Close()
+
+	var schedules []models.ClassSchedule
+	for rows.Next() {
+		var cs models.ClassSchedule
+		if err := rows.Scan(
+			&cs.ID,
+			&cs.ClassID,
+			&cs.DayOfWeek,
+			&cs.StartTime,
+			&cs.EndTime,
+			&cs.Room,
+		); err != nil {
+			return nil, fmt.Errorf("failed to scan schedule row: %w", err)
+		}
+		schedules = append(schedules, cs)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("all schedules rows error: %w", err)
+	}
+
+	return schedules, nil
 }
 
 func (s *PostgresClassStore) GetSchedules(ctx context.Context, classID string) ([]models.ClassSchedule, error) {
@@ -333,6 +402,73 @@ func (s *PostgresClassStore) AddSchedule(ctx context.Context, classID string, in
 	}
 
 	return &cs, nil
+}
+
+func (s *PostgresClassStore) UpdateSchedule(ctx context.Context, scheduleID string, input models.CreateScheduleInput) (*models.ClassSchedule, error) {
+	query := `
+		UPDATE class_schedules
+		SET day_of_week = $1, start_time = $2::time, end_time = $3::time, room = $4
+		WHERE id = $5
+		RETURNING id, class_id, day_of_week, start_time::text, end_time::text, room
+	`
+	var cs models.ClassSchedule
+	err := s.pool.QueryRow(ctx, query, input.DayOfWeek, input.StartTime, input.EndTime, input.Room, scheduleID).Scan(
+		&cs.ID,
+		&cs.ClassID,
+		&cs.DayOfWeek,
+		&cs.StartTime,
+		&cs.EndTime,
+		&cs.Room,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("failed to update schedule slot: %w", err)
+	}
+
+	return &cs, nil
+}
+
+func (s *PostgresClassStore) ReplaceSchedules(ctx context.Context, classID string, inputs []models.CreateScheduleInput) ([]models.ClassSchedule, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to begin replace schedules tx: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	if _, err := tx.Exec(ctx, "DELETE FROM class_schedules WHERE class_id = $1", classID); err != nil {
+		return nil, fmt.Errorf("failed to clear existing schedules: %w", err)
+	}
+
+	insertQuery := `
+		INSERT INTO class_schedules (class_id, day_of_week, start_time, end_time, room)
+		VALUES ($1, $2, $3::time, $4::time, $5)
+		RETURNING id, class_id, day_of_week, start_time::text, end_time::text, room
+	`
+	result := make([]models.ClassSchedule, 0, len(inputs))
+	for _, in := range inputs {
+		var cs models.ClassSchedule
+		if err := tx.QueryRow(ctx, insertQuery, classID, in.DayOfWeek, in.StartTime, in.EndTime, in.Room).Scan(
+			&cs.ID,
+			&cs.ClassID,
+			&cs.DayOfWeek,
+			&cs.StartTime,
+			&cs.EndTime,
+			&cs.Room,
+		); err != nil {
+			return nil, fmt.Errorf("failed to insert schedule slot: %w", err)
+		}
+		result = append(result, cs)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("failed to commit replace schedules tx: %w", err)
+	}
+
+	return result, nil
 }
 
 func (s *PostgresClassStore) DeleteSchedule(ctx context.Context, scheduleID string) error {

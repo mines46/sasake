@@ -6,6 +6,7 @@ import {
   Users, 
   DollarSign, 
   Clock, 
+  Calendar,
   Edit3, 
   Sparkles, 
   CheckCircle2, 
@@ -13,15 +14,15 @@ import {
   Info
 } from 'lucide-react';
 import type { ClassItem, Enrollment, Student, ClassSchedule } from '../types';
-import { formatCents, formatTime, getDayName } from '../utils/formatters';
+import { formatCents, formatTime, formatDateSpanish, getDayName } from '../utils/formatters';
 import { NewClassModal } from '../components/NewClassModal';
 import { ClassDetailModal } from '../components/ClassDetailModal';
 import { AttendanceModal } from '../components/AttendanceModal';
 
 interface ClassesPageProps {
   classes: ClassItem[];
-  onAddClass: (cls: ClassItem) => void;
-  onUpdateClass: (cls: ClassItem) => void;
+  onAddClass: (cls: ClassItem, schedules?: Omit<ClassSchedule, 'id' | 'class_id'>[]) => void;
+  onUpdateClass: (cls: ClassItem, schedules?: Omit<ClassSchedule, 'id' | 'class_id'>[]) => void;
   enrollments: Enrollment[];
   students: Student[];
   schedules: ClassSchedule[];
@@ -103,12 +104,12 @@ export const ClassesPage: React.FC<ClassesPageProps> = ({
     });
   }, [classes, statusFilter, searchQuery]);
 
-  const handleSaveClass = (saved: ClassItem) => {
+  const handleSaveClass = (saved: ClassItem, classSchedules?: Omit<ClassSchedule, 'id' | 'class_id'>[]) => {
     const exists = classes.some((c) => c.id === saved.id);
     if (exists) {
-      onUpdateClass(saved);
+      onUpdateClass(saved, classSchedules);
     } else {
-      onAddClass(saved);
+      onAddClass(saved, classSchedules);
     }
   };
 
@@ -303,11 +304,11 @@ export const ClassesPage: React.FC<ClassesPageProps> = ({
                           }`}
                           title={
                             cls.class_type === 'individual'
-                              ? 'Clase Individual: cobro según asistencia'
-                              : 'Clase Grupal: cobro mensual por adelantado'
+                              ? 'Según asistencia: cobro según asistencias registradas'
+                              : 'Tarifa fija: cobro mensual por adelantado'
                           }
                         >
-                          {cls.class_type === 'individual' ? 'Individual' : 'Grupal (Adelantado)'}
+                          {cls.class_type === 'individual' ? 'Según asistencia' : 'Tarifa fija'}
                         </span>
                       </div>
 
@@ -340,8 +341,20 @@ export const ClassesPage: React.FC<ClassesPageProps> = ({
                         <div className="flex items-center gap-1.5 text-slate-500 text-[11px]">
                           <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                           <span className="truncate">
-                            {getDayName(classSchedules[0].day_of_week).substring(0, 3)} • {formatTime(classSchedules[0].start_time)} – {formatTime(classSchedules[0].end_time)}
-                            {classSchedules[0].room && ` (${classSchedules[0].room})`}
+                            {classSchedules
+                              .map((s) => `${getDayName(s.day_of_week).substring(0, 3)} ${formatTime(s.start_time)}–${formatTime(s.end_time)}`)
+                              .join(' • ')}
+                          </span>
+                        </div>
+                      )}
+
+                      {(cls.start_date || cls.end_date) && (
+                        <div className="flex items-center gap-1.5 text-slate-500 text-[11px]">
+                          <Calendar className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                          <span className="truncate">
+                            {cls.start_date ? formatDateSpanish(cls.start_date) : 'Sin inicio'}
+                            {' – '}
+                            {cls.end_date ? formatDateSpanish(cls.end_date) : 'Sin fin'}
                           </span>
                         </div>
                       )}
@@ -414,6 +427,9 @@ export const ClassesPage: React.FC<ClassesPageProps> = ({
         }}
         onCreateClass={handleSaveClass}
         classToEdit={classToEdit}
+        initialSchedules={
+          classToEdit ? schedules.filter((s) => s.class_id === classToEdit.id) : []
+        }
       />
 
       {/* Class Detail & Roster Modal */}

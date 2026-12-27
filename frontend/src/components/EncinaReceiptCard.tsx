@@ -1,6 +1,6 @@
 import React from 'react';
-import type { EnrichedInvoice } from '../types';
-import { formatEuros, formatDateSpanish, formatReceiptNumber } from '../utils/formatters';
+import type { EnrichedInvoice, InvoiceItem } from '../types';
+import { formatEuros, formatDateSpanish, formatReceiptNumber, getLocalDateString } from '../utils/formatters';
 
 interface EncinaReceiptCardProps {
   invoice?: EnrichedInvoice | null;
@@ -75,6 +75,96 @@ export const EncinaTreeLogo: React.FC<{ className?: string; textClassName?: stri
   </div>
 );
 
+function classifyInvoiceItem(item: InvoiceItem): 'group' | 'individual' | null {
+  if (item.class_type === 'individual') return 'individual';
+  if (item.class_type === 'group') return 'group';
+
+  const desc = (item.description || '').toLowerCase();
+  if (
+    desc.includes('(según asistencia)') ||
+    desc.includes('(segun asistencia)') ||
+    desc.includes('(individual)')
+  ) {
+    return 'individual';
+  }
+  if (desc.includes('(tarifa fija)') || desc.includes('(grupal)')) {
+    return 'group';
+  }
+  if (
+    desc.includes('según asistencia') ||
+    desc.includes('segun asistencia') ||
+    desc.includes('individual') ||
+    desc.includes('particular')
+  ) {
+    return 'individual';
+  }
+  if (
+    desc.includes('tarifa fija') ||
+    desc.includes('grupal') ||
+    desc.includes('grupo') ||
+    desc.includes('group')
+  ) {
+    return 'group';
+  }
+  return null;
+}
+
+function getReceiptConceptLines(invoice?: EnrichedInvoice | null): string[] {
+  if (!invoice) return [];
+
+  let hasGroup = false;
+  let hasIndividual = false;
+  let attendanceSessions = 0;
+  let hasAttendanceItem = false;
+
+  if (invoice.items && invoice.items.length > 0) {
+    for (const item of invoice.items) {
+      const kind = classifyInvoiceItem(item);
+      if (kind === 'individual') {
+        hasIndividual = true;
+        hasAttendanceItem = true;
+        attendanceSessions += item.quantity || 0;
+      } else if (kind === 'group') {
+        hasGroup = true;
+      }
+    }
+  }
+
+  if (!hasIndividual && !hasGroup && invoice.notes) {
+    const notesLower = invoice.notes.toLowerCase();
+    if (
+      notesLower.includes('según asistencia') ||
+      notesLower.includes('segun asistencia') ||
+      notesLower.includes('individual') ||
+      notesLower.includes('particular')
+    ) {
+      hasIndividual = true;
+    }
+    if (
+      notesLower.includes('tarifa fija') ||
+      notesLower.includes('grupal') ||
+      notesLower.includes('grupo') ||
+      notesLower.includes('group')
+    ) {
+      hasGroup = true;
+    }
+  }
+
+  const lines: string[] = [];
+  if (hasGroup) {
+    lines.push('GRUPAL');
+  }
+  if (hasIndividual) {
+    if (hasAttendanceItem) {
+      const unit = attendanceSessions === 1 ? 'SESIÓN' : 'SESIONES';
+      lines.push(`SEGÚN ASISTENCIA: ${attendanceSessions} ${unit}`);
+    } else {
+      lines.push('SEGÚN ASISTENCIA');
+    }
+  }
+  return lines;
+}
+
 export const EncinaReceiptCard: React.FC<EncinaReceiptCardProps> = ({
   invoice,
   isBlank = false,
@@ -83,36 +173,7 @@ export const EncinaReceiptCard: React.FC<EncinaReceiptCardProps> = ({
 }) => {
   const empty = isBlank || !invoice;
   const isPaid = !empty && invoice?.status === 'paid' && showPaidStamp;
-
-  // Compute concept details
-  let conceptClass = 'CLASE';
-  let conceptGroup = 'GRUPO';
-
-  if (!empty && invoice) {
-    if (invoice.items && invoice.items.length > 0) {
-      if (invoice.items.length === 1) {
-        const item = invoice.items[0];
-        const parts = item.description.split('—');
-        conceptClass = parts[0].trim().toUpperCase();
-
-        const attended = (item.present_count || 0) + (item.late_count || 0);
-        const unexcused = item.unexcused_absent_count || 0;
-
-        if (parts[1]) {
-          conceptGroup = parts[1].trim().toUpperCase();
-        } else {
-          conceptGroup = `${item.quantity} SESIONES (${attended} ASISTIDAS${unexcused > 0 ? ` + ${unexcused} INASISTENCIA` : ''})`;
-        }
-      } else {
-        conceptClass = invoice.items.map((it) => it.description.split('—')[0].trim()).join(' / ').toUpperCase();
-        const totalSessions = invoice.items.reduce((acc, it) => acc + it.quantity, 0);
-        conceptGroup = `TOTAL: ${totalSessions} SESIONES FACTURABLES`;
-      }
-    } else if (invoice.notes) {
-      conceptClass = invoice.notes.toUpperCase();
-      conceptGroup = 'MENSUALIDAD';
-    }
-  }
+  const conceptLines = empty ? [] : getReceiptConceptLines(invoice);
 
   if (compact) {
     return (
@@ -125,7 +186,7 @@ export const EncinaReceiptCard: React.FC<EncinaReceiptCardProps> = ({
         )}
 
         {/* Top Section: Logo & Date/Receipt Number */}
-        <div className="grid grid-cols-12 border-b-[1.5px] border-black flex-shrink-0" style={{ height: '22mm' }}>
+        <div className="grid grid-cols-12 border-b-[1.5px] border-black flex-shrink-0" style={{ height: '19mm' }}>
           {/* Logo */}
           <div className="col-span-5 border-r-[1.5px] border-black flex items-center justify-center p-1 bg-white">
             <EncinaTreeLogo className="w-10 h-10" textClassName="text-[8px] tracking-[0.25em]" />
@@ -136,7 +197,7 @@ export const EncinaReceiptCard: React.FC<EncinaReceiptCardProps> = ({
             <div className="flex-1 flex flex-col items-center justify-center px-1">
               <span className="text-[8px] font-semibold text-black leading-none">Fecha:</span>
               <span className="text-[9.5px] font-bold font-mono text-black leading-none mt-0.5 min-h-[12px] flex items-center justify-center">
-                {empty ? '' : formatDateSpanish(invoice?.issue_date || invoice?.created_at || '')}
+                {empty ? '' : formatDateSpanish(invoice?.issue_date || invoice?.created_at || getLocalDateString())}
               </span>
             </div>
             <div className="flex-1 flex flex-col items-center justify-center px-1">
@@ -149,42 +210,41 @@ export const EncinaReceiptCard: React.FC<EncinaReceiptCardProps> = ({
         </div>
 
         {/* Middle Rows */}
-        <div className="flex-1 flex flex-col justify-evenly divide-y-[1.5px] divide-black">
+        <div className="flex-1 flex flex-col divide-y-[1.5px] divide-black">
           {/* Alumno */}
-          <div className="grid grid-cols-12 text-[8.5px] py-1 min-h-[18px]">
-            <div className="col-span-3 border-r-[1.5px] border-black px-1.5 font-bold text-black flex items-center">
+          <div className="grid grid-cols-12 text-[8.5px] min-h-[6.5mm] flex-shrink-0">
+            <div className="col-span-3 border-r-[1.5px] border-black px-1.5 py-1 font-bold text-black flex items-center">
               Alumno:
             </div>
-            <div className="col-span-9 px-2 font-bold uppercase tracking-wider text-black truncate flex items-center">
+            <div className="col-span-9 px-2 py-1 font-bold uppercase tracking-wider text-black truncate flex items-center">
               {empty ? '' : invoice?.student_name}
             </div>
           </div>
 
-          {/* Concepto */}
-          <div className="grid grid-cols-12 text-[8.5px] py-1 min-h-[22px]">
-            <div className="col-span-3 border-r-[1.5px] border-black px-1.5 font-bold text-black flex items-center">
+          {/* Concepto (leaves open blank space for handwritten notes after printing) */}
+          <div className="grid grid-cols-12 text-[8.5px] flex-1 min-h-[13mm]">
+            <div className="col-span-3 border-r-[1.5px] border-black px-1.5 pt-1.5 pb-1 font-bold text-black flex items-start">
               Concepto:
             </div>
-            <div className="col-span-9 px-2 flex flex-col justify-center text-center overflow-hidden">
-              {!empty && (
-                <>
-                  <div className="font-bold uppercase tracking-wide text-black truncate text-[8.5px] leading-tight">
-                    {conceptClass}
+            <div className="col-span-9 px-2 pt-1.5 pb-2 flex flex-col justify-start items-start gap-0.5 overflow-hidden">
+              {!empty &&
+                conceptLines.map((line, idx) => (
+                  <div
+                    key={idx}
+                    className="font-bold uppercase tracking-wide text-black text-[8.5px] leading-tight"
+                  >
+                    {line}
                   </div>
-                  <div className="text-[7.5px] font-semibold uppercase text-black truncate leading-tight mt-0.5">
-                    {conceptGroup}
-                  </div>
-                </>
-              )}
+                ))}
             </div>
           </div>
 
           {/* Importe */}
-          <div className="grid grid-cols-12 text-[8.5px] py-1 min-h-[18px]">
-            <div className="col-span-3 border-r-[1.5px] border-black px-1.5 font-bold text-black flex items-center">
+          <div className="grid grid-cols-12 text-[8.5px] min-h-[6.5mm] flex-shrink-0">
+            <div className="col-span-3 border-r-[1.5px] border-black px-1.5 py-1 font-bold text-black flex items-center">
               Importe:
             </div>
-            <div className="col-span-9 px-2 font-bold text-[10px] text-black font-mono flex items-center justify-center">
+            <div className="col-span-9 px-2 py-1 font-bold text-[10px] text-black font-mono flex items-center justify-center">
               {empty ? '' : formatEuros(invoice?.total_cents || 0)}
             </div>
           </div>
@@ -223,7 +283,7 @@ export const EncinaReceiptCard: React.FC<EncinaReceiptCardProps> = ({
               Fecha:
             </span>
             <span className="text-base sm:text-lg font-bold font-mono text-black mt-0.5 min-h-[1.5em] flex items-center justify-center">
-              {empty ? '' : formatDateSpanish(invoice?.issue_date || invoice?.created_at || '')}
+              {empty ? '' : formatDateSpanish(invoice?.issue_date || invoice?.created_at || getLocalDateString())}
             </span>
           </div>
 
@@ -249,22 +309,21 @@ export const EncinaReceiptCard: React.FC<EncinaReceiptCardProps> = ({
         </div>
       </div>
 
-      {/* Middle Row: Concepto */}
-      <div className="grid grid-cols-12 border-b-2 border-black text-xs sm:text-sm min-h-[3.5rem]">
-        <div className="col-span-3 border-r-2 border-black px-3 py-3 font-bold text-black flex items-center">
+      {/* Middle Row: Concepto (leaves open blank space for handwritten notes after printing) */}
+      <div className="grid grid-cols-12 border-b-2 border-black text-xs sm:text-sm min-h-[6rem]">
+        <div className="col-span-3 border-r-2 border-black px-3 py-3 font-bold text-black flex items-start">
           Concepto:
         </div>
-        <div className="col-span-9 px-4 py-3 flex flex-col justify-center text-center">
-          {!empty && (
-            <>
-              <div className="font-bold uppercase tracking-wide text-black text-sm sm:text-base">
-                {conceptClass}
+        <div className="col-span-9 px-4 pt-3 pb-10 flex flex-col justify-start items-start gap-1">
+          {!empty &&
+            conceptLines.map((line, idx) => (
+              <div
+                key={idx}
+                className="font-bold uppercase tracking-wide text-black text-sm sm:text-base leading-tight"
+              >
+                {line}
               </div>
-              <div className="text-xs font-semibold uppercase text-black mt-0.5">
-                {conceptGroup}
-              </div>
-            </>
-          )}
+            ))}
         </div>
       </div>
 

@@ -32,8 +32,20 @@ export function formatEuros(cents: number): string {
   }).format(amount);
 }
 
+export function getLocalDateString(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export function formatDateSpanish(dateString: string): string {
   if (!dateString) return '';
+  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateString.trim());
+  if (dateOnlyMatch) {
+    const [, year, month, day] = dateOnlyMatch;
+    return `${day}/${month}/${year}`;
+  }
   const date = new Date(dateString);
   if (isNaN(date.getTime())) return dateString;
   const day = String(date.getDate()).padStart(2, '0');
@@ -43,7 +55,7 @@ export function formatDateSpanish(dateString: string): string {
 }
 
 export function formatReceiptNumber(rawNumber: string): string {
-  if (!rawNumber) return '2025-0001';
+  if (!rawNumber) return `${new Date().getFullYear()}-0001`;
   // If it contains "REC-YYYY-XXXX", strip "REC-"
   if (rawNumber.startsWith('REC-')) {
     return rawNumber.substring(4);
@@ -58,7 +70,10 @@ export function formatReceiptNumber(rawNumber: string): string {
 
 export function formatDate(dateString: string): string {
   if (!dateString) return '';
-  const date = new Date(dateString);
+  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateString.trim());
+  const date = dateOnlyMatch
+    ? new Date(Number(dateOnlyMatch[1]), Number(dateOnlyMatch[2]) - 1, Number(dateOnlyMatch[3]))
+    : new Date(dateString);
   if (isNaN(date.getTime())) return dateString;
   return new Intl.DateTimeFormat('en-US', {
     month: 'short',

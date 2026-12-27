@@ -40,6 +40,11 @@ export const classApi = {
     await api.delete(`/classes/${id}`);
   },
 
+  async getAllSchedules(): Promise<ClassSchedule[]> {
+    const res = await api.get<ClassSchedule[]>('/schedules');
+    return res.data;
+  },
+
   async getSchedules(classId: string): Promise<ClassSchedule[]> {
     const res = await api.get<ClassSchedule[]>(`/classes/${classId}/schedules`);
     return res.data;
@@ -50,6 +55,23 @@ export const classApi = {
     schedule: Omit<ClassSchedule, 'id' | 'class_id'>
   ): Promise<ClassSchedule> {
     const res = await api.post<ClassSchedule>(`/classes/${classId}/schedules`, schedule);
+    return res.data;
+  },
+
+  async updateSchedule(
+    classId: string,
+    scheduleId: string,
+    schedule: Omit<ClassSchedule, 'id' | 'class_id'>
+  ): Promise<ClassSchedule> {
+    const res = await api.put<ClassSchedule>(`/classes/${classId}/schedules/${scheduleId}`, schedule);
+    return res.data;
+  },
+
+  async replaceSchedules(
+    classId: string,
+    schedules: Omit<ClassSchedule, 'id' | 'class_id'>[]
+  ): Promise<ClassSchedule[]> {
+    const res = await api.put<ClassSchedule[]>(`/classes/${classId}/schedules`, { schedules });
     return res.data;
   },
 
